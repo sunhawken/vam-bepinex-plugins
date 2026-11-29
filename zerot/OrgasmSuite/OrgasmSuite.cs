@@ -636,6 +636,67 @@ namespace ZeroT.OrgasmSuite
 			}
 		}
 
+		// ---- live counter under the status box: when the next ZajeShuffle / Random look can fire for the selected Person, from the settings above
+		// Shuffle: a delayed shuffle that is waiting (FluidBridge's "Shuffle pending at"), else the session-wide cooldown (FluidBridge's static lastShuffleAt).
+		// Look: the pending press (FireAt), else the session-wide cooldown (_lastLookAt). Rebuilt ten times a second, not every frame.
+		private string _cdText = "";
+		private string _cdFor = "";
+		private float _cdAt = -1f;
+		private bool _cdPending;
+		private FieldInfo _lastShuffleField;
+
+		private static string Secs(float s)
+		{
+			if (s >= 60f) { int t = Mathf.CeilToInt(s); return (t / 60) + ":" + (t % 60).ToString("00"); }
+			if (s >= 10f) return Mathf.CeilToInt(s) + " s";
+			return Mathf.Max(0f, s).ToString("0.0") + " s";
+		}
+
+		private string CountdownText(PersonCfg cfg)
+		{
+			float now = Time.realtimeSinceStartup;
+			string key = _uid + "|" + (cfg != null && cfg.Active ? (cfg.Shuffle ? "S" : "") + (cfg.RandomLook ? "L" : "") : "-");
+			if (now - _cdAt < 0.1f && key == _cdFor) return _cdText;
+			_cdAt = now; _cdFor = key; _cdPending = false;
+			string text = "";
+			try
+			{
+				if (cfg != null && cfg.Active && !string.IsNullOrEmpty(_uid))
+				{
+					Atom a = SuperController.singleton == null ? null : SuperController.singleton.GetAtomByUid(_uid);
+					if (cfg.Shuffle && a != null)
+					{
+						MVRScript fb = Instance(a, Bridge);
+						if (fb == null) text = "Shuffle: waiting for FluidBridge";
+						else
+						{
+							JSONStorableFloat pend = fb.GetFloatJSONParam("Shuffle pending at");
+							if (_lastShuffleField == null || _lastShuffleField.DeclaringType != fb.GetType()) _lastShuffleField = fb.GetType().GetField("lastShuffleAt", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+							float last = -1e9f;
+							try { if (_lastShuffleField != null) last = (float)_lastShuffleField.GetValue(null); } catch { }
+							float cool = cfg.ShuffleCooldown * 60f - (now - last);
+							if (pend != null && pend.val > now) { text = "Shuffle in " + Secs(pend.val - now); _cdPending = true; }
+							else if (cool > 0f) text = "Shuffle ready in " + Secs(cool);
+							else text = "Shuffle: ready";
+						}
+					}
+					if (cfg.RandomLook && IsFemale(a))
+					{
+						RlState st;
+						string look;
+						float cool = cfg.RandomLookCooldown * 60f - (now - _lastLookAt);
+						if (_rl.TryGetValue(_uid, out st) && st.FireAt > now) { look = "Look in " + Secs(st.FireAt - now); _cdPending = true; }
+						else if (cool > 0f) look = "Look ready in " + Secs(cool);
+						else look = "Look: ready";
+						text = text.Length > 0 ? text + "   " + look : look;
+					}
+				}
+			}
+			catch { text = ""; }
+			_cdText = text;
+			return text;
+		}
+
 		// the Random Look plugin's own button for this Person (its saved creator + ticked types); returns the status line
 		private string PressRandomLook(Atom a, PersonCfg cfg, float now)
 		{
@@ -1188,7 +1249,8 @@ namespace ZeroT.OrgasmSuite
 			if (changed) { SavePeople(); _nextScan = 0f; _pushed.Clear(); _collisionPushed.Clear(); }
 
 			// ---- status
-			float footer = 34f * s;
+			string countdown = CountdownText(cfg);
+			float footer = (countdown.Length > 0 ? 52f : 34f) * s;
 			float sh = Mathf.Max(40f * s, panel.yMax - y - footer - 8f * s);
 			// switching on Random look adds two bars: when that leaves the status box too small, the window grows by what is missing (up to MaxH) instead of cutting the status off
 			float statusWant = 110f * s;
@@ -1205,6 +1267,11 @@ namespace ZeroT.OrgasmSuite
 			Fx.Text(new Rect(view.x + 8f * s, view.y + 18f * s, view.width - 16f * s, view.height - 22f * s), text.Length == 0 ? "Waiting for a Person atom..." : text.TrimEnd(), small, TextAnchor.UpperLeft, new Color(0.72f, 0.77f, 0.85f, 1f), false);
 			y += sh + 6f * s;
 
+			if (countdown.Length > 0)
+			{
+				Fx.Text(new Rect(x, y, w - 14f * s, 18f * s), countdown, small, TextAnchor.UpperLeft, _cdPending ? Fx.Amber : side, false);
+				y += 18f * s;
+			}
 			string msg = Time.realtimeSinceStartup < _messageUntil ? _message : "";
 			Fx.Text(new Rect(x, y, w - 14f * s, 20f * s), msg.Length > 0 ? msg : (_waitNote.Length > 0 ? _waitNote : "Scripts: " + _installNote), small, TextAnchor.UpperLeft, msg.Length > 0 ? Fx.Amber : Fx.Dim, false);
 		}

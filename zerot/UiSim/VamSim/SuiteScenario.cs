@@ -10,7 +10,7 @@ using UnityEngine;
 // BodyLanguage Lite + ArousalHUD, StimulationHUD, FluidBridge, AutoTremble and ZajeShuffle against VaM's own DLLs into in/suite/*.dll; here the
 // plugin manager shim turns a slot's URL into one of those scripts, so the host's attach / detach / switch logic and the scripts' own
 // Init + frames run together.
-public sealed class FakeRandomLookPlugin : BaseUnityPlugin
+public sealed class FakeRandomLookPlugin : BepInEx.BaseUnityPlugin
 {
 	public List<string> Calls = new List<string>();
 	public string Reply;
@@ -514,8 +514,11 @@ public static class SuiteScenario
 		int sh0 = uia.buttonList.Sum(b => b.Invoked);
 		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 1.2f);
 		h.Check(uia.buttonList.Sum(b => b.Invoked) == sh0, "with a 3 s delay the shuffle has not run 1.2 s after the orgasm");
+		Func<string> cd = () => (string)pt.GetMethod("CountdownText", All).Invoke(h.Plugin, new object[] { Cfg(h, "Woman") });
+		h.Check(cd().Contains("Shuffle in "), "live counter: a delayed shuffle shows 'Shuffle in ..' ('" + cd() + "')");
 		St(h, 3f);
 		h.Check(uia.buttonList.Sum(b => b.Invoked) == sh0 + 1, "...and runs once, after the delay");
+		h.Check(cd().Contains("Shuffle ready in "), "live counter: after it ran the cooldown counts down ('" + cd() + "')");
 		SetCfg(h, "Woman", "ShuffleDelay", 0f);
 		St(h, 14f);   // let the fluids / tremble of that test finish
 
@@ -537,10 +540,12 @@ public static class SuiteScenario
 		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 1.5f);
 		h.Check(rl.Calls.Count == 1 && rl.Calls[0] == "Woman", "an orgasm on Woman presses Random Look for Woman (" + string.Join(",", rl.Calls.ToArray()) + ")");
 		h.Check(lookStatus("Woman").Contains("pressed"), "status line says so: '" + lookStatus("Woman") + "'");
+		h.Check(cd().Contains("Look ready in "), "live counter: the Random look cooldown counts down ('" + cd() + "')");
 		St(h, 14f);
 		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 1.5f);
 		h.Check(rl.Calls.Count == 1 && lookStatus("Woman").Contains("cooldown"), "a second orgasm inside the 1 minute cooldown presses nothing ('" + lookStatus("Woman") + "')");
 		St(h, 62f);
+		h.Check(cd().Contains("Look: ready"), "live counter: cooldown over, 'Look: ready' ('" + cd() + "')");
 		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 1.5f);
 		h.Check(rl.Calls.Count == 2, "after the cooldown the next orgasm presses it again");
 		// delay
@@ -548,6 +553,7 @@ public static class SuiteScenario
 		St(h, 62f);
 		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 1.5f);
 		h.Check(rl.Calls.Count == 2 && lookStatus("Woman").Contains("in 4"), "with a 4 s delay it has not been pressed 1.5 s after the orgasm ('" + lookStatus("Woman") + "')");
+		h.Check(cd().Contains("Look in "), "live counter: the pending press shows 'Look in ..' ('" + cd() + "')");
 		St(h, 4f);
 		h.Check(rl.Calls.Count == 3, "...and is pressed once, after the delay");
 		SetCfg(h, "Woman", "RandomLookDelay", 0f);

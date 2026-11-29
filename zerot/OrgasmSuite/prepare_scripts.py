@@ -39,6 +39,11 @@ def zopen(key):
         if os.path.exists(alt):
             p = alt
     if not os.path.exists(p):
+        # VPB keeps unused packages as '<name>.DISABLED' (same zip); it also puts them back by itself after a session
+        alt = os.path.join(KEEP, PKG[key][:-4] + '.DISABLED')
+        if os.path.exists(alt):
+            p = alt
+    if not os.path.exists(p):
         sys.exit('missing package: ' + p)
     return zipfile.ZipFile(p)
 
@@ -318,6 +323,7 @@ def patch_fluidbridge(t):
               '    MVRScript trembleScript, zajeScript;\n'
               '    bool trembleStartedByBridge;\n'
               '    string orgasmHookStatus = "no orgasm yet";\n'
+              '    JSONStorableFloat shufflePendingAtJSON;   // realtime a delayed shuffle will fire at (0 = none; not stored): the Orgasm Suite shows it as a live counter\n'
               '    JSONStorableFloat orgasmSeqJSON;   // counts the orgasms this FluidBridge saw (not stored): the Orgasm Suite reads it for "Random look on orgasm"\n', what='fields')
     t = patch(t, '        if (owEnabledJSON != null) owEnabledJSON.setCallbackFunction += v => { if (!v) ClearOrgasmWardrobe(); };\n',
               '        if (owEnabledJSON != null) owEnabledJSON.setCallbackFunction += v => { if (!v) ClearOrgasmWardrobe(); };\n'
@@ -330,7 +336,10 @@ def patch_fluidbridge(t):
               '        shuffleCooldownJSON = RegisterSlider("ZajeShuffle cooldown (min)", 1f, 1f, 10f, true, "F1", "After a shuffle ran, no further orgasm (on any Person) shuffles again for this long.");\n'
               '        orgasmSeqJSON = new JSONStorableFloat("Orgasm seq", 0f, 0f, 1000000f, false);\n'
               '        orgasmSeqJSON.isStorable = false; orgasmSeqJSON.isRestorable = false;\n'
-              '        RegisterFloat(orgasmSeqJSON);\n',
+              '        RegisterFloat(orgasmSeqJSON);\n'
+              '        shufflePendingAtJSON = new JSONStorableFloat("Shuffle pending at", 0f, 0f, 1000000000f, false);\n'
+              '        shufflePendingAtJSON.isStorable = false; shufflePendingAtJSON.isRestorable = false;\n'
+              '        RegisterFloat(shufflePendingAtJSON);\n',
               what='ui')
     t = patch(t, '        StoreFloat(jc, wetClothesDurationJSON);\n',
               '        StoreFloat(jc, wetClothesDurationJSON);\n        StoreBool(jc, trembleOnOrgasmJSON);\n        StoreBool(jc, shuffleOnOrgasmJSON);\n        StoreFloat(jc, shuffleDelayJSON);\n        StoreFloat(jc, shuffleCooldownJSON);\n', what='store')
@@ -381,6 +390,7 @@ def patch_fluidbridge(t):
                 else if (cooldownLeft > 0f) note += "shuffle: cooldown, " + Mathf.CeilToInt(cooldownLeft) + " s left; ";
                 else if (shuffleDelay > 0.01f)
                 {
+                    if (shufflePendingAtJSON != null) shufflePendingAtJSON.val = Time.realtimeSinceStartup + shuffleDelay;
                     StartCoroutine(DelayedShuffle(shuffleDelay));
                     note += "shuffle in " + shuffleDelay.ToString("0.#") + " s; ";
                 }
@@ -408,6 +418,7 @@ def patch_fluidbridge(t):
     IEnumerator DelayedShuffle(float delay)
     {
         yield return new WaitForSeconds(delay);
+        if (shufflePendingAtJSON != null) shufflePendingAtJSON.val = 0f;
         try
         {
             if (shuffleOnOrgasmJSON != null && shuffleOnOrgasmJSON.val && zajeScript != null && ShuffleCooldownLeft() <= 0f && FireShuffle())
