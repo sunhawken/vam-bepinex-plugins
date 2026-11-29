@@ -1190,6 +1190,14 @@ namespace ZeroT.OrgasmSuite
 			// ---- status
 			float footer = 34f * s;
 			float sh = Mathf.Max(40f * s, panel.yMax - y - footer - 8f * s);
+			// switching on Random look adds two bars: when that leaves the status box too small, the window grows by what is missing (up to MaxH) instead of cutting the status off
+			float statusWant = 110f * s;
+			if (sh < statusWant && _win.height < MaxH && !_resizing)
+			{
+				_win.height = Mathf.Min(MaxH, _win.height + (statusWant - (panel.yMax - y - footer - 8f * s)) / s);
+				SaveLayout();
+				sh = Mathf.Max(40f * s, statusWant);
+			}
 			string text = StatusText(cfg, isLite);
 			Rect view = new Rect(x, y, w, sh);
 			Fx.Frame(view, s);
