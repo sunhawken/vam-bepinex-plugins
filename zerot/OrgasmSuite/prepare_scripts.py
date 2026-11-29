@@ -313,7 +313,8 @@ def patch_fluidbridge(t):
               '    static float lastShuffleAt = -1e9f;   // shared by every FluidBridge: the shuffle is one session-wide button press\n'
               '    MVRScript trembleScript, zajeScript;\n'
               '    bool trembleStartedByBridge;\n'
-              '    string orgasmHookStatus = "no orgasm yet";\n', what='fields')
+              '    string orgasmHookStatus = "no orgasm yet";\n'
+              '    JSONStorableFloat orgasmSeqJSON;   // counts the orgasms this FluidBridge saw (not stored): the Orgasm Suite reads it for "Random look on orgasm"\n', what='fields')
     t = patch(t, '        if (owEnabledJSON != null) owEnabledJSON.setCallbackFunction += v => { if (!v) ClearOrgasmWardrobe(); };\n',
               '        if (owEnabledJSON != null) owEnabledJSON.setCallbackFunction += v => { if (!v) ClearOrgasmWardrobe(); };\n'
               '\n'
@@ -322,7 +323,10 @@ def patch_fluidbridge(t):
               '        trembleOnOrgasmJSON = RegisterToggle("AutoTremble on orgasm", true, false, "Starts AutoTremble on this Person when an orgasm fires and stops it when the fluids stop.");\n'
               '        shuffleOnOrgasmJSON = RegisterToggle("ZajeShuffle on orgasm", true, true, "Fires the ZajeShuffle Shuffle action (random UIAssist button) on every orgasm.");\n'
               '        shuffleDelayJSON = RegisterSlider("ZajeShuffle delay (sec)", 0f, 0f, 60f, true, "F1", "How long after the orgasm the shuffle runs. 0 = at once.");\n'
-              '        shuffleCooldownJSON = RegisterSlider("ZajeShuffle cooldown (min)", 1f, 1f, 10f, true, "F1", "After a shuffle ran, no further orgasm (on any Person) shuffles again for this long.");\n',
+              '        shuffleCooldownJSON = RegisterSlider("ZajeShuffle cooldown (min)", 1f, 1f, 10f, true, "F1", "After a shuffle ran, no further orgasm (on any Person) shuffles again for this long.");\n'
+              '        orgasmSeqJSON = new JSONStorableFloat("Orgasm seq", 0f, 0f, 1000000f, false);\n'
+              '        orgasmSeqJSON.isStorable = false; orgasmSeqJSON.isRestorable = false;\n'
+              '        RegisterFloat(orgasmSeqJSON);\n',
               what='ui')
     t = patch(t, '        StoreFloat(jc, wetClothesDurationJSON);\n',
               '        StoreFloat(jc, wetClothesDurationJSON);\n        StoreBool(jc, trembleOnOrgasmJSON);\n        StoreBool(jc, shuffleOnOrgasmJSON);\n        StoreFloat(jc, shuffleDelayJSON);\n        StoreFloat(jc, shuffleCooldownJSON);\n', what='store')
@@ -348,6 +352,7 @@ def patch_fluidbridge(t):
         string note = "";
         try
         {
+            if (orgasmSeqJSON != null) orgasmSeqJSON.val = orgasmSeqJSON.val + 1f;
             if (trembleOnOrgasmJSON != null && trembleOnOrgasmJSON.val)
             {
                 if (trembleScript == null) trembleScript = FindScriptOnAtom(new string[] { "AutoTremble" }, containingAtom);

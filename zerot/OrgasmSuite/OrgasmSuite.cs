@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using BepInEx;
+using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using MVR.FileManagement;
 using UnityEngine;
@@ -60,6 +61,9 @@ namespace ZeroT.OrgasmSuite
 			public int Collision = 1;   // where touch arousal may come from: 0 none, 1 other Persons / CUA, 2 self, 3 both
 			public float ShuffleDelay = 0f;   // seconds after the orgasm before ZajeShuffle runs
 			public float ShuffleCooldown = 1f;   // minutes (1..10) after a shuffle ran before another one may
+			public bool RandomLook;   // press the VPB Random Look button for this Person after an orgasm (female Persons only; off by default)
+			public float RandomLookDelay = 0f;   // seconds after the orgasm before it is pressed
+			public float RandomLookCooldown = 3f;   // minutes (1..10) after a press before another orgasm (on any Person) may press it again
 		}
 
 		private readonly Dictionary<string, PersonCfg> _cfg = new Dictionary<string, PersonCfg>(StringComparer.Ordinal);
@@ -75,7 +79,7 @@ namespace ZeroT.OrgasmSuite
 		private Rect _win = new Rect(60f, 140f, 380f, 690f);
 		private bool _dragging, _resizing;
 		private Vector2 _dragStartMouse, _dragStartPos, _resizeStartMouse, _resizeStartSize;
-		private const float MinW = 320f, MaxW = 640f, MinH = 260f, MaxH = 760f;
+		private const float MinW = 320f, MaxW = 640f, MinH = 260f, MaxH = 900f;
 
 		// ------------------------------------------------------------------ runtime
 		private bool _installed;
@@ -236,6 +240,10 @@ namespace ZeroT.OrgasmSuite
 					if (f.Length >= 12) c.ModeOn = f[11] == "1";
 					float cd;
 					if (f.Length >= 13 && float.TryParse(f[12], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out cd)) c.ShuffleCooldown = Mathf.Clamp(cd, 1f, 10f);
+					if (f.Length >= 14) c.RandomLook = f[13] == "1";
+					float rd, rc;
+					if (f.Length >= 15 && float.TryParse(f[14], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out rd)) c.RandomLookDelay = Mathf.Clamp(rd, 0f, 60f);
+					if (f.Length >= 16 && float.TryParse(f[15], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out rc)) c.RandomLookCooldown = Mathf.Clamp(rc, 1f, 10f);
 					_cfg[f[0]] = c;
 				}
 			}
@@ -260,7 +268,9 @@ namespace ZeroT.OrgasmSuite
 						.Append(c.Fluids ? "1" : "0").Append('\t').Append(c.Tremble ? "1" : "0").Append('\t').Append(c.Hud ? "1" : "0")
 							.Append('\t').Append(c.Shuffle ? "1" : "0").Append('\t').Append(c.Wet ? "1" : "0").Append('\t').Append(c.Wardrobe ? "1" : "0")
 							.Append('\t').Append(c.ShuffleDelay.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))
-						.Append('\t').Append(c.Collision).Append('\t').Append(c.ModeOn ? "1" : "0").Append('\t').Append(c.ShuffleCooldown.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+						.Append('\t').Append(c.Collision).Append('\t').Append(c.ModeOn ? "1" : "0").Append('\t').Append(c.ShuffleCooldown.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture))
+						.Append('\t').Append(c.RandomLook ? "1" : "0").Append('\t').Append(c.RandomLookDelay.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))
+						.Append('\t').Append(c.RandomLookCooldown.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
 				}
 				File.WriteAllText(p, sb.ToString());
 			}
@@ -409,6 +419,7 @@ namespace ZeroT.OrgasmSuite
 			if (sc == null) return;
 			if (sc.isLoading) { _wasLoading = true; return; }
 			TrackBodyLanguageOrgasm();
+			TrackRandomLook();
 			if (_wasLoading)
 			{
 				_wasLoading = false; _loadedAt = Time.realtimeSinceStartup; _attachedAt.Clear(); _pushed.Clear();
@@ -488,7 +499,7 @@ namespace ZeroT.OrgasmSuite
 				if (mgr == null) { _status[a.uid] = "VaM's plugin manager is not ready on " + a.uid; continue; }
 				bool lite = cfg.Engine != "BodyLanguage";
 				bool on = cfg.Active && _installed;
-				bool needBridge = on && (cfg.Fluids || cfg.Tremble || cfg.Shuffle || cfg.Wet || cfg.Wardrobe);
+				bool needBridge = on && (cfg.Fluids || cfg.Tremble || cfg.Shuffle || cfg.Wet || cfg.Wardrobe || cfg.RandomLook);
 				StringBuilder st = new StringBuilder();
 				string s;
 				// engine first (everything else listens to it), then the hub, then the outputs
@@ -573,6 +584,71 @@ namespace ZeroT.OrgasmSuite
 				}
 				catch (Exception e) { Logger.LogWarning("Orgasm Suite: orgasm tracking on " + a.uid + ": " + e.Message); }
 			}
+		}
+
+		// ------------------------------------------------------------------ Random look on orgasm
+		// FluidBridge counts the orgasms it sees ("Orgasm seq": Lite and BodyLanguage alike, also the window's Orgasm now). When the count goes up on a
+		// female Person that has Random look on, the VPB Random Look plugin's button is pressed for that Person after the delay, unless the
+		// session-wide cooldown is still running (a look change is heavy, so it is rare by design).
+		private sealed class RlState { public float Seq = -1f, FireAt = -1f; }
+		private readonly Dictionary<string, RlState> _rl = new Dictionary<string, RlState>();
+		private float _nextRlPoll;
+		private float _lastLookAt = -1e9f;
+		private const string RandomLookGuid = "com.zerot.vpbrandomlook";
+
+		private void TrackRandomLook()
+		{
+			float now = Time.realtimeSinceStartup;
+			if (now < _nextRlPoll) return;
+			_nextRlPoll = now + 0.25f;
+			for (int i = 0; i < _people.Count; i++)
+			{
+				Atom a = _people[i];
+				try
+				{
+					PersonCfg cfg = CfgFor(a.uid);
+					RlState st;
+					if (!_rl.TryGetValue(a.uid, out st)) { st = new RlState(); _rl[a.uid] = st; }
+					MVRScript fb = (_installed && cfg.Active && cfg.RandomLook && IsFemale(a)) ? Instance(a, Bridge) : null;
+					if (fb == null) { st.Seq = -1f; st.FireAt = -1f; continue; }
+					JSONStorableFloat seq = fb.GetFloatJSONParam("Orgasm seq");
+					if (seq == null) continue;
+					if (st.Seq < 0f) { st.Seq = seq.val; continue; }   // first look at this FluidBridge: only orgasms from now on count
+					if (seq.val > st.Seq + 0.5f)
+					{
+						st.Seq = seq.val;
+						float left = cfg.RandomLookCooldown * 60f - (now - _lastLookAt);
+						if (st.FireAt >= 0f) SetStatus(a.uid + "|look", "random look: one is already waiting");
+						else if (left > 0f) SetStatus(a.uid + "|look", "random look: cooldown, " + Mathf.CeilToInt(left) + " s left");
+						else
+						{
+							st.FireAt = now + cfg.RandomLookDelay;
+							SetStatus(a.uid + "|look", cfg.RandomLookDelay > 0.01f ? "random look in " + cfg.RandomLookDelay.ToString("0.#") + " s" : "random look: pressing");
+						}
+					}
+					if (st.FireAt >= 0f && now >= st.FireAt)
+					{
+						st.FireAt = -1f;
+						SetStatus(a.uid + "|look", PressRandomLook(a, cfg, now));
+					}
+				}
+				catch (Exception e) { Logger.LogWarning("Orgasm Suite: random look on " + a.uid + ": " + e.Message); }
+			}
+		}
+
+		// the Random Look plugin's own button for this Person (its saved creator + ticked types); returns the status line
+		private string PressRandomLook(Atom a, PersonCfg cfg, float now)
+		{
+			if (!cfg.Active || !cfg.RandomLook) return "random look: switched off meanwhile";
+			PluginInfo info;
+			if (!Chainloader.PluginInfos.TryGetValue(RandomLookGuid, out info) || info == null || info.Instance == null) return "random look: the VPB Random Look plugin is not loaded";
+			MethodInfo m = info.Instance.GetType().GetMethod("RandomLookFor", BindingFlags.Public | BindingFlags.Instance, null, new Type[] { typeof(string) }, null);
+			if (m == null) return "random look: this VPB Random Look build has no RandomLookFor";
+			string error = m.Invoke(info.Instance, new object[] { a.uid }) as string;
+			if (error != null) { Logger.LogWarning("Orgasm Suite: random look on " + a.uid + " not started: " + error); return "random look not started: " + error; }
+			_lastLookAt = now;
+			Logger.LogInfo("Orgasm Suite: orgasm on " + a.uid + " -> Random Look pressed");
+			return "random look pressed";
 		}
 
 		private void StartTremble(Atom a, BlTrack t)
@@ -1031,6 +1107,8 @@ namespace ZeroT.OrgasmSuite
 			y += lh;
 			if (Fx.Toggle(new Rect(x, y, hw, lh), "Wardrobe", cfg != null && cfg.Wardrobe, side, s) && cfg != null) { cfg.Wardrobe = !cfg.Wardrobe; changed = true; }
 			if (Fx.Toggle(new Rect(x + hw + gap, y, hw, lh), isLite ? "Arousal HUD" : "Stimulation HUD", cfg != null && cfg.Hud, side, s) && cfg != null) { cfg.Hud = !cfg.Hud; changed = true; }
+			y += lh;
+			if (Fx.Toggle(new Rect(x, y, hw, lh), "Random look", cfg != null && cfg.RandomLook, side, s) && cfg != null) { cfg.RandomLook = !cfg.RandomLook; changed = true; }
 			y += lh + 10f * s;
 
 			// ---- how long after the orgasm ZajeShuffle runs: the segmented loading bar
@@ -1065,6 +1143,34 @@ namespace ZeroT.OrgasmSuite
 				}
 			}
 			y += 18f * s + 12f * s;
+
+			// ---- Random look: how long after the orgasm the VPB Random Look button is pressed, and how long before another orgasm may press it again
+			if (cfg != null && cfg.RandomLook)
+			{
+				Fx.Section(new Rect(x, y, w, 16f * s), "Random look delay", s);
+				y += 20f * s;
+				float lookDelayShown = cfg.RandomLookDelay;
+				float lw = 54f * s;
+				float ld = Fx.Bar(new Rect(x, y, w - lw - gap, 18f * s), lookDelayShown / 30f, side, s, 7003);
+				Fx.Text(new Rect(x + w - lw, y, lw, 18f * s), DelayText(lookDelayShown), small, TextAnchor.MiddleRight, Fx.Ink, false);
+				if (ld >= 0f && Mathf.Abs(ld * 30f - lookDelayShown) > 0.04f)
+				{
+					cfg.RandomLookDelay = Mathf.Round(ld * 300f) / 10f;
+					_saveAt = Time.realtimeSinceStartup + 0.6f;
+				}
+				y += 18f * s + 12f * s;
+				Fx.Section(new Rect(x, y, w, 16f * s), "Random look cooldown", s);
+				y += 20f * s;
+				float lookCdShown = cfg.RandomLookCooldown;
+				float lcv = Fx.Bar(new Rect(x, y, w - lw - gap, 18f * s), (lookCdShown - 1f) / 9f, side, s, 7004);
+				Fx.Text(new Rect(x + w - lw, y, lw, 18f * s), CooldownText(lookCdShown), small, TextAnchor.MiddleRight, Fx.Ink, false);
+				if (lcv >= 0f)
+				{
+					float lnc = Mathf.Clamp(Mathf.Round((1f + lcv * 9f) * 2f) / 2f, 1f, 10f);
+					if (Mathf.Abs(lnc - lookCdShown) > 0.01f) { cfg.RandomLookCooldown = lnc; _saveAt = Time.realtimeSinceStartup + 0.6f; }
+				}
+				y += 18f * s + 12f * s;
+			}
 
 			// ---- test buttons (act on the selected Person)
 			GUI.enabled = enabled && cfg != null && cfg.Active;
@@ -1113,6 +1219,12 @@ namespace ZeroT.OrgasmSuite
 			}
 			string zs;
 			if (_status.TryGetValue("Zaje", out zs)) text += "ZajeShuffle (CoreControl): " + zs + "\n";
+			if (cfg != null && cfg.RandomLook)
+			{
+				string ls; bool fm;
+				if (!string.IsNullOrEmpty(_uid) && _status.TryGetValue(_uid + "|look", out ls)) text += ls + "\n";
+				else text += "random look: waiting for an orgasm" + (!string.IsNullOrEmpty(_uid) && _female.TryGetValue(_uid, out fm) && !fm ? " (female Persons only)" : "") + "\n";
+			}
 			if (!isLite && cfg != null && !BodyLanguageResourcesPresent()) text += "BodyLanguage needs the CheesyFX.BodyLanguage_Resources package.\n";
 			_statusText = text;
 			return text;

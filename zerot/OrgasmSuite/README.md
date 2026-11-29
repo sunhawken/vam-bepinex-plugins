@@ -42,6 +42,22 @@ Nothing is attached until the scene has settled: `SettleSeconds` (15) after VaM 
 
 Not covered: SexyFluids (needs the Person's skinned mesh and the shader bundle) and BodyLanguage (full) are attached/detached for real but their own Init/frames cannot run in the simulator. Nothing here has been run in VaM itself.
 
+## Random look on orgasm
+
+A per-Person switch next to ZajeShuffle (**Random look**, off by default, female Persons only). When it is on and that Person has an orgasm
+(Lite or BodyLanguage - FluidBridge counts both in its hidden `Orgasm seq`, which the window's *Orgasm now* also raises), the suite presses the
+**VPB Random Look** plugin's own button for that Person (`VpbRandomLookPlugin.RandomLookFor(uid)`: that Person's saved creator and ticked types
+from `targets.json`, exactly like the window's button). Two bars appear while it is on: **Random look delay** (0-30 s after the orgasm) and
+**Random look cooldown** (1-10 min, default 3, session wide: a look change is heavy). If VPB refuses (not ready, nothing ticked) the status line
+says so and the cooldown is not used up; if the Random Look plugin is not loaded it says that. Saved per Person in `people.tsv` (columns 14-16).
+
+## Rebuilding after a source package moved on
+
+`prepare_scripts.py` recompiles every script from the `.var` files and asserts its patches, so it stops when a package version it names has been
+replaced (BodyLanguage Lite .38 -> .39, AutoTremble disabled). `python rebuild_fluidbridge.py` rebuilds only the FluidBridge assembly and keeps every
+other script byte for byte from the existing `build/OrgasmSuite.scripts.bin`; use `SUITE_REUSE_BIN=1 python ../tools/vamdev.py build orgasmsuite`
+afterwards so vamdev does not run the full prepare again.
+
 ## Frame cost
 
 Every IMGUI call is paid for on every frame, so the window is built to issue few of them (the full window: 225 draw commands -> 86, three collapsed rows: 126 -> 70, a collapsed single bar: 37 -> 15):

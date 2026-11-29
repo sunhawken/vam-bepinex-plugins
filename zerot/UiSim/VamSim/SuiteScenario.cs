@@ -10,6 +10,13 @@ using UnityEngine;
 // BodyLanguage Lite + ArousalHUD, StimulationHUD, FluidBridge, AutoTremble and ZajeShuffle against VaM's own DLLs into in/suite/*.dll; here the
 // plugin manager shim turns a slot's URL into one of those scripts, so the host's attach / detach / switch logic and the scripts' own
 // Init + frames run together.
+public sealed class FakeRandomLookPlugin : BaseUnityPlugin
+{
+	public List<string> Calls = new List<string>();
+	public string Reply;
+	public string RandomLookFor(string uid) { Calls.Add(uid); return Reply; }
+}
+
 public static class SuiteScenario
 {
 	private const BindingFlags All = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
@@ -511,6 +518,69 @@ public static class SuiteScenario
 		h.Check(uia.buttonList.Sum(b => b.Invoked) == sh0 + 1, "...and runs once, after the delay");
 		SetCfg(h, "Woman", "ShuffleDelay", 0f);
 		St(h, 14f);   // let the fluids / tremble of that test finish
+
+		// ---- 8c. Random look on orgasm: presses the VPB Random Look plugin's button for the Person that had the orgasm (female Persons only)
+		if (Environment.GetEnvironmentVariable("SUITE_DEBUG") != null) Console.WriteLine("  DEBUG stage 8c errors=" + Sim.Errors.Count);
+		var rlGo = new GameObject("fake vpb random look");
+		var rl = rlGo.AddComponent<FakeRandomLookPlugin>();
+		BepInEx.Bootstrap.Chainloader.PluginInfos["com.zerot.vpbrandomlook"] = new BepInEx.PluginInfo { Instance = rl };
+		var statusMap = (Dictionary<string, string>)pt.GetField("_status", All).GetValue(h.Plugin);
+		Func<string, string> lookStatus = uid => { string v; return statusMap.TryGetValue(uid + "|look", out v) ? v : ""; };
+		h.Check(!(bool)Cfg(h, "Woman").GetType().GetField("RandomLook").GetValue(Cfg(h, "Woman")), "Random look is off by default");
+		pt.GetField("_uid", All).SetValue(h.Plugin, "Woman");
+		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 2f);
+		h.Check(rl.Calls.Count == 0, "Random look off: an orgasm presses nothing");
+		SetCfg(h, "Woman", "RandomLookCooldown", 1f);
+		SetCfg(h, "Woman", "RandomLook", true);
+		St(h, 3f);   // the suite first looks at this Person's orgasm counter: only orgasms from now on count
+		h.Check(rl.Calls.Count == 0, "switching it on presses nothing by itself");
+		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 1.5f);
+		h.Check(rl.Calls.Count == 1 && rl.Calls[0] == "Woman", "an orgasm on Woman presses Random Look for Woman (" + string.Join(",", rl.Calls.ToArray()) + ")");
+		h.Check(lookStatus("Woman").Contains("pressed"), "status line says so: '" + lookStatus("Woman") + "'");
+		St(h, 14f);
+		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 1.5f);
+		h.Check(rl.Calls.Count == 1 && lookStatus("Woman").Contains("cooldown"), "a second orgasm inside the 1 minute cooldown presses nothing ('" + lookStatus("Woman") + "')");
+		St(h, 62f);
+		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 1.5f);
+		h.Check(rl.Calls.Count == 2, "after the cooldown the next orgasm presses it again");
+		// delay
+		SetCfg(h, "Woman", "RandomLookDelay", 4f);
+		St(h, 62f);
+		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 1.5f);
+		h.Check(rl.Calls.Count == 2 && lookStatus("Woman").Contains("in 4"), "with a 4 s delay it has not been pressed 1.5 s after the orgasm ('" + lookStatus("Woman") + "')");
+		St(h, 4f);
+		h.Check(rl.Calls.Count == 3, "...and is pressed once, after the delay");
+		SetCfg(h, "Woman", "RandomLookDelay", 0f);
+		// the plugin refuses: the cooldown is not used up, the next orgasm tries again
+		rl.Reply = "VPB is not ready.";
+		St(h, 62f);
+		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 1.5f);
+		h.Check(rl.Calls.Count == 4 && lookStatus("Woman").Contains("not started"), "VPB refuses: reported ('" + lookStatus("Woman") + "')");
+		St(h, 14f);
+		rl.Reply = null;
+		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 1.5f);
+		h.Check(rl.Calls.Count == 5, "a refused press does not start the cooldown: the next orgasm presses again");
+		// a man is never a target
+		St(h, 62f);
+		SetCfg(h, "Man", "RandomLook", true);
+		pt.GetField("_uid", All).SetValue(h.Plugin, "Man");
+		St(h, 3f);
+		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 2f);
+		h.Check(rl.Calls.Count == 5, "Random look on a male Person presses nothing");
+		SetCfg(h, "Man", "RandomLook", false);
+		pt.GetField("_uid", All).SetValue(h.Plugin, "Woman");
+		// the plugin is not there
+		BepInEx.Bootstrap.Chainloader.PluginInfos.Remove("com.zerot.vpbrandomlook");
+		press("Bridge", "Test Orgasm Fluids", "Test fluids"); St(h, 2f);
+		h.Check(lookStatus("Woman").Contains("not loaded") && rl.Calls.Count == 5, "no VPB Random Look plugin: reported, nothing crashes ('" + lookStatus("Woman") + "')");
+		// saved with the Person
+		var peopleTsv = Path.Combine(game, "Saves", "PluginData", "ZeroT", "OrgasmSuite", "people.tsv");
+		var wl = File.ReadAllLines(peopleTsv).First(l => l.StartsWith("Woman\t"));
+		var wf = wl.Split('\t');
+		h.Check(wf.Length >= 16 && wf[13] == "1" && wf[14] == "0" && wf[15] == "1", "people.tsv keeps Random look on / delay / cooldown (" + (wf.Length >= 16 ? wf[13] + "," + wf[14] + "," + wf[15] : "short") + ")");
+		SetCfg(h, "Woman", "RandomLook", false);
+		SetCfg(h, "Woman", "RandomLookCooldown", 3f);
+		St(h, 14f);
 
 		// ---- 9. Suite OFF removes only the suite's own scripts
 		if (Environment.GetEnvironmentVariable("SUITE_DEBUG") != null) Console.WriteLine("  DEBUG stage 9 errors=" + Sim.Errors.Count);

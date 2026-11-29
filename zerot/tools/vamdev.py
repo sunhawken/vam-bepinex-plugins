@@ -95,7 +95,7 @@ def names(arg):
 
 def build(name):
     proj, dll, _ = P[name]
-    if name == 'orgasmsuite':   # the embedded script pack is rebuilt from the .var files (and the patches) on every build
+    if name == 'orgasmsuite' and not os.environ.get('SUITE_REUSE_BIN'):   # the embedded script pack is rebuilt from the .var files (and the patches) on every build; SUITE_REUSE_BIN=1 keeps build/OrgasmSuite.scripts.bin (after OrgasmSuite/rebuild_fluidbridge.py)
         r0 = run([sys.executable, os.path.join(ZEROT, 'OrgasmSuite', 'prepare_scripts.py'), VAM], quiet=True)
         if r0.returncode != 0:
             print('prepare_scripts FAILED')
@@ -430,7 +430,7 @@ SUITE_SETS = ['FluidBridge', 'AutoTremble', 'BodyLanguage_Lite', 'ZajeShuffle', 
 
 def cmd_suitetargets(only=None, prepare=True):
     """build the OrgasmSuite script assemblies from the user's .var files (patches applied, Roslyn net35) and copy them into UiSim/in/suite for the simulator"""
-    if prepare:
+    if prepare and not os.environ.get('SUITE_REUSE_BIN'):
         prep = os.path.join(ZEROT, 'OrgasmSuite', 'prepare_scripts.py')
         r = run([sys.executable, prep, VAM], quiet=True)
         print((r.stdout or '').strip() or (r.stderr or '').strip())

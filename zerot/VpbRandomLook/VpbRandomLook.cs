@@ -493,11 +493,32 @@ namespace ZeroT.VpbRandomLook
                 SetStatus("No target selected.");
                 return;
             }
-            if (prefs.Types.Count == 0)
-            {
-                SetStatus("Tick at least one type to apply.");
-                return;
-            }
+            string error = StartRandom(_targetUid, prefs);
+            SetStatus(error == null
+                ? "Rolling " + (string.IsNullOrEmpty(prefs.Creator) ? "(any creator)" : prefs.Creator) + "…"
+                : error);
+        }
+
+        /// <summary>
+        /// The window's Random Look button for one atom, for other plugins (the Orgasm Suite presses it after an
+        /// orgasm). Uses that atom's saved creator and ticked types, exactly like the button. Returns null when
+        /// the roll was started, otherwise the reason it was not.
+        /// </summary>
+        public string RandomLookFor(string atomUid)
+        {
+            if (string.IsNullOrEmpty(atomUid)) return "No target.";
+            TargetPrefs prefs;
+            if (!_prefs.TryGetValue(atomUid, out prefs)) prefs = new TargetPrefs();
+            string error = StartRandom(atomUid, prefs);
+            if (error == null) Logger.LogInfo("VPB Random Look: rolling for " + atomUid + " (asked by another plugin).");
+            else Logger.LogWarning("VPB Random Look: not started for " + atomUid + ": " + error);
+            return error;
+        }
+
+        private string StartRandom(string targetUid, TargetPrefs prefs)
+        {
+            if (!_apiOk) return string.IsNullOrEmpty(_apiError) ? "VPB is not ready." : _apiError;
+            if (prefs.Types.Count == 0) return "Tick at least one type to apply.";
 
             var types = new List<string>(prefs.Types.Count);
             foreach (string t in prefs.Types) types.Add(t);
@@ -505,15 +526,13 @@ namespace ZeroT.VpbRandomLook
             try
             {
                 string error;
-                if (VpbCompanion.TryRandomFemaleImport(prefs.Creator, _targetUid, types.ToArray(), out error))
-                    SetStatus("Rolling " + (string.IsNullOrEmpty(prefs.Creator) ? "(any creator)" : prefs.Creator) + "…");
-                else
-                    SetStatus("Failed: " + (error ?? "unknown"));
+                if (VpbCompanion.TryRandomFemaleImport(prefs.Creator, targetUid, types.ToArray(), out error)) return null;
+                return "Failed: " + (error ?? "unknown");
             }
             catch (Exception ex)
             {
-                SetStatus("Failed: " + ex.Message);
                 Logger.LogWarning("VPB Random Look: import call failed: " + ex);
+                return "Failed: " + ex.Message;
             }
         }
 
