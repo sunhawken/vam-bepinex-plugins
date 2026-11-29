@@ -32,19 +32,43 @@ files = {}         # path relative to the VaM root -> bytes
 ifmissing = set()
 
 
+SOURCE_CACHE = os.path.join(OUT, 'sourcecache')   # the exact packages a build used (build/ is not in git: they are third-party)
+
+
+def find_package(name):
+    """Where the source package `name` (e.g. 'CheesyFX.BodyLanguage_Lite.38.var') is right now, or None. VaM / VPB move packages around:
+    AddonPackages (any subfolder), '<name>.DISABLED' (VPB's disabled form, same zip), <VaM>/moved, AllPackages, Cache/VPB/ondemand."""
+    stem = name[:-4] if name.lower().endswith('.var') else name
+    wanted = {name.lower(), (stem + '.disabled').lower()}
+    roots = [KEEP, os.path.join(VAM, 'AddonPackages'), os.path.join(VAM, 'moved'), os.path.join(VAM, 'AllPackages'), os.path.join(VAM, 'Cache', 'VPB', 'ondemand')]
+    seen = set()
+    for root in roots:
+        if root in seen or not os.path.isdir(root):
+            continue
+        seen.add(root)
+        for dp, dn, fn in os.walk(root):
+            for f in fn:
+                if f.lower() in wanted:
+                    return os.path.join(dp, f)
+    return None
+
+
 def zopen(key):
-    p = os.path.join(KEEP, PKG[key])
-    if not os.path.exists(p):
-        alt = os.path.join(VAM, 'moved', PKG[key])   # an older version the user moved out of AddonPackages (BodyLanguage Lite .38)
-        if os.path.exists(alt):
-            p = alt
-    if not os.path.exists(p):
-        # VPB keeps unused packages as '<name>.DISABLED' (same zip); it also puts them back by itself after a session
-        alt = os.path.join(KEEP, PKG[key][:-4] + '.DISABLED')
-        if os.path.exists(alt):
-            p = alt
-    if not os.path.exists(p):
-        sys.exit('missing package: ' + p)
+    name = PKG[key]
+    p = find_package(name)
+    cached = os.path.join(SOURCE_CACHE, name)
+    if p is None and os.path.exists(cached):
+        print('  note: %s is not in the VaM folder any more - using the copy kept from the last build (%s)' % (name, cached))
+        p = cached
+    if p is None:
+        sys.exit('missing package: ' + name + ' (not in AddonPackages, moved, AllPackages, Cache/VPB/ondemand or ' + SOURCE_CACHE + ')')
+    if os.path.abspath(p) != os.path.abspath(cached):
+        try:
+            if not os.path.exists(cached) or os.path.getsize(cached) != os.path.getsize(p):
+                os.makedirs(SOURCE_CACHE, exist_ok=True)
+                shutil.copyfile(p, cached)   # keep it: the next build still works after the package is moved or replaced
+        except OSError:
+            pass
     return zipfile.ZipFile(p)
 
 

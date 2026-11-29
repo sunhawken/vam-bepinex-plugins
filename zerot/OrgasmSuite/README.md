@@ -67,3 +67,12 @@ Every IMGUI call is paid for on every frame, so the window is built to issue few
 - layout / key / move events return before any drawing code runs, the event type is read once per pass, text styles and captions are cached, the status text is rebuilt twice a second, the package list is scanned every 10 s instead of on every event
 - the reconcile scan backs off to every 3 s once the scene is quiet; a UI change or an attach asks for the next scan itself
 - AutoTremble, ZajeShuffle and FluidBridge cost nothing while idle; the BodyLanguage / Lite engines are the originals and cost what they cost
+
+## Source packages and the sim (so a rebuild keeps working)
+
+- `prepare_scripts.py` finds each source `.var` in AddonPackages (any subfolder), as `<name>.DISABLED` (VPB's disabled form), in `<VaM>/moved`,
+  `AllPackages` or `Cache/VPB/ondemand`, and keeps a copy of every package it used in `build/sourcecache/` (not in git). When VaM / VPB later move or
+  replace one, the build says so and uses the kept copy, so scripts are never silently rebuilt from a different version. The exact versions are the
+  ones in `PKG` at the top of the script.
+- `vamdev.py test|simall` rebuild `vamsim.exe` first whenever a scenario or shim source is newer than it. A stale exe runs the OLD scenarios, so new
+  checks never ran while the check count looked fine; if the scenarios do not compile the run now stops with the compiler errors.

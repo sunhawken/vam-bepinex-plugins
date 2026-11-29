@@ -113,7 +113,33 @@ def build(name):
     return True
 
 
+def ensure_sim_current():
+    """Rebuild vamsim when any scenario / shim source is newer than the exe (or the exe is missing). A stale exe runs the OLD
+    scenarios, so new checks silently never ran (the check count did not change) - never test against it."""
+    newest = 0.0
+    for root in (os.path.join(SIM, 'VamSim'), os.path.join(SIM, 'UnityShim')):
+        for dp, dn, fn in os.walk(root):
+            dn[:] = [d for d in dn if d not in ('bin', 'obj')]
+            for f in fn:
+                if f.endswith(('.cs', '.csproj')):
+                    newest = max(newest, os.path.getmtime(os.path.join(dp, f)))
+    if os.path.exists(VAMSIM) and os.path.getmtime(VAMSIM) >= newest:
+        return True
+    print('vamsim is older than its sources: rebuilding it...')
+    r = run(['dotnet', 'build', os.path.join(SIM, 'VamSim', 'VamSim.csproj'), '-c', 'Release', '--nologo', '-v', 'q'], quiet=True)
+    text = (r.stdout or '') + (r.stderr or '')
+    errs = sorted(set(l.strip() for l in text.splitlines() if ' error ' in l))
+    if r.returncode != 0 or errs or not os.path.exists(VAMSIM):
+        print('VAMSIM BUILD FAILED - the scenarios did not compile, so nothing below would be tested:')
+        for e in errs[:10]:
+            print('  ' + e[:240])
+        return False
+    return True
+
+
 def sim_logic(name):
+    if not ensure_sim_current():
+        return False
     if name in HELPERS and not all(os.path.exists(os.path.join(SIM, 'in', 'targets', t + '.dll')) for t in TARGETS):
         print('building the script assemblies the helpers patch (simtargets)...')
         cmd_simtargets()
@@ -574,6 +600,8 @@ def cmd_sheet(out=None):
 
 def cmd_simall():
     """Whole-install check, parallel: every logic scenario (one vamsim process) + every UI plugin x 5 window states (uisim, all cores)."""
+    if not ensure_sim_current():
+        return False
     import time
     from concurrent.futures import ThreadPoolExecutor
     t0 = time.time()
