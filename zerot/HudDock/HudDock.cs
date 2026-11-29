@@ -277,7 +277,7 @@ namespace ZeroT.HudDock
 		private ConfigEntry<bool> _showWindow, _collapsed, _dpiAware, _hiddenCfg;
 		private ConfigEntry<string> _memory;
 		private ConfigEntry<float> _scale, _winX, _winY, _winW, _winH;
-		private ConfigEntry<string> _extra, _previewRows, _state;
+		private ConfigEntry<string> _extra, _previewRows, _state, _sceneAtoms, _previewAtoms;
 		private ConfigEntry<KeyCode> _hotkey;
 
 		private Rect _win = new Rect(20f, 60f, 290f, 660f);
@@ -299,6 +299,8 @@ namespace ZeroT.HudDock
 			_dpiAware = Config.Bind("Window", "DpiAware", true, "Scale with the monitor's DPI.");
 			_hotkey = Config.Bind("Window", "Hotkey", KeyCode.F7, "Shows / hides this window (it has no other way back once closed).");
 			_extra = Config.Bind("Window", "ExtraHuds", "", "More HUDs to list, ';' separated: 'Label|plugin guid|show section|show key|collapsed section|collapsed key' (the last two optional).");
+			_sceneAtoms = Config.Bind("Window", "SceneAtoms", "HDRI;PostAnother", "Scene atoms that get an on / off button (Misc / CustomUnityAsset atoms such as the HDRI and a post-processing atom), ';' separated atom ids. Empty = no row.");
+			_previewAtoms = Config.Bind("Window", "PreviewAtoms", "", "For screenshots: fake scene atoms 'HDRI:1,PostAnother:0' (1 = on, 0 = off, - = not in the scene). Empty = the real scene.");
 			_previewRows = Config.Bind("Window", "PreviewRows", "", "For screenshots: fake rows 'Label:visible:collapsed,...' (1 / 0). Empty = the real plugins.");
 			_state = Config.Bind("State", "Saved", "", "What was showing when Hide all was pressed.");
 			_hiddenCfg = Config.Bind("State", "Hidden", false, "Hide all is active.");
@@ -358,7 +360,43 @@ namespace ZeroT.HudDock
 		private ZeroT.UiKit.RlImguiExternal _ext;
 		private readonly ZeroT.UiKit.RlChrome.WindowHome _home = new ZeroT.UiKit.RlChrome.WindowHome();
 
-		private float CollapsedHeight() { return 60f; }
+		// Close All / Create Gallery (VPB, greyed while VPB is not loaded) and the scene-atom buttons (HDRI, PostAnother ...: greyed while the atom is not in the scene).
+		// Used by the full window and by the collapsed bar, so both always have the same buttons.
+		private void DrawQuickButtons(float x, ref float y, float w, float s, float lh, float gap)
+		{
+			float half = (w - gap) / 2f;
+			bool vpbUp = VpbUp();
+			bool wasEnabled = GUI.enabled;
+			GUI.enabled = wasEnabled && vpbUp;
+			if (Fx.Button(new Rect(x, y, half, lh), "Close All", Fx.Lite, false, s, false)) VpbCall("VPB.Gallery", "CloseAll", "Close All");
+			if (Fx.Button(new Rect(x + half + gap, y, half, lh), "Create Gallery", Fx.Lite, false, s, false)) VpbCall("VPB.VamHookPlugin", "OpenCreateGallery", "Create Gallery");
+			GUI.enabled = wasEnabled;
+			y += lh + gap;
+			RefreshAtomButtons();
+			for (int ai = 0; ai < _atomButtons.Count; ai += 2)
+			{
+				bool pair = ai + 1 < _atomButtons.Count;
+				for (int k = 0; k < (pair ? 2 : 1); k++)
+				{
+					AtomButton ab = _atomButtons[ai + k];
+					GUI.enabled = wasEnabled && ab.Found;
+					string cap = Fit(ab.Uid, 14) + (ab.Found ? (ab.On ? "  on" : "  off") : "  -");
+					Rect ar = pair ? new Rect(x + k * (half + gap), y, half, lh) : new Rect(x, y, w, lh);
+					if (Fx.Button(ar, cap, Fx.Lite, ab.Found && ab.On, s, false)) ToggleAtom(ab);
+				}
+				GUI.enabled = wasEnabled;
+				y += lh + gap;
+			}
+		}
+
+		// the collapsed bar: title, the shown count, then the quick buttons (22 + 4 per line, unscaled)
+		private float CollapsedHeight()
+		{
+			RefreshAtomButtons();
+			int rows = 1 + (_atomButtons.Count + 1) / 2;
+			return 58f + rows * 26f + 6f;
+		}
+
 
 		private void DrawExternal(float w, float h)
 		{
@@ -403,6 +441,71 @@ namespace ZeroT.HudDock
 			return _countCaption;
 		}
 
+		// ------------------------------------------------------------------ scene atoms (HDRI, PostAnother ...): an on / off button each
+		private sealed class AtomButton { public string Uid; public Atom Atom; public bool Found, On; }
+		private readonly List<AtomButton> _atomButtons = new List<AtomButton>();
+		private string _atomButtonsFor;
+		private float _nextAtomProbe;
+
+		// refreshed twice a second: which of the listed atoms are in the scene right now and whether each is on
+		private void RefreshAtomButtons()
+		{
+			string spec = _sceneAtoms == null ? "" : (_sceneAtoms.Value ?? "");
+			string fake = _previewAtoms == null ? "" : (_previewAtoms.Value ?? "");
+			if (spec != _atomButtonsFor)
+			{
+				_atomButtonsFor = spec;
+				_atomButtons.Clear();
+				string[] ids = spec.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+				for (int i = 0; i < ids.Length; i++) { string id = ids[i].Trim(); if (id.Length > 0) { AtomButton b = new AtomButton(); b.Uid = id; _atomButtons.Add(b); } }
+				_nextAtomProbe = 0f;
+			}
+			float now = Time.realtimeSinceStartup;
+			if (now < _nextAtomProbe) return;
+			_nextAtomProbe = now + 0.5f;
+			if (fake.Length > 0)
+			{
+				string[] parts = fake.Split(',');
+				for (int i = 0; i < _atomButtons.Count; i++)
+				{
+					AtomButton b = _atomButtons[i];
+					b.Found = false; b.On = false;
+					for (int k = 0; k < parts.Length; k++)
+					{
+						string[] f = parts[k].Split(':');
+						if (f.Length >= 2 && f[0].Trim() == b.Uid) { b.Found = f[1].Trim() != "-"; b.On = f[1].Trim() == "1"; }
+					}
+				}
+				return;
+			}
+			SuperController sc = SuperController.singleton;
+			for (int i = 0; i < _atomButtons.Count; i++)
+			{
+				AtomButton b = _atomButtons[i];
+				try
+				{
+					if (b.Atom == null || !b.Atom) b.Atom = sc == null ? null : sc.GetAtomByUid(b.Uid);   // a removed / reloaded atom is looked up again
+					b.Found = b.Atom != null && b.Atom;
+					b.On = b.Found && b.Atom.on;
+				}
+				catch { b.Atom = null; b.Found = false; b.On = false; }
+			}
+		}
+
+		private void ToggleAtom(AtomButton b)
+		{
+			try
+			{
+				if (_previewAtoms != null && !string.IsNullOrEmpty(_previewAtoms.Value)) return;
+				if (b.Atom == null || !b.Atom) return;
+				bool to = !b.Atom.on;
+				b.Atom.SetOn(to);
+				b.On = b.Atom.on;
+				Logger.LogInfo("HUD Dock: atom " + b.Uid + " switched " + (to ? "on" : "off") + ", now reads " + (b.On ? "on" : "off"));
+			}
+			catch (Exception ex) { Logger.LogWarning("HUD Dock: could not switch atom " + b.Uid + ": " + ex.Message); }
+		}
+
 		private void DrawWindow(Rect panel, float s, bool collapsed)
 		{
 			float pad = 14f * s, lh = 22f * s, gap = 4f * s;
@@ -423,6 +526,8 @@ namespace ZeroT.HudDock
 			if (collapsed)
 			{
 				Fx.Text(new Rect(panel.x + pad, panel.y + 34f * s, panel.width - 2f * pad, 20f * s), Fx.Spaced(_hidden ? "All hidden" : N(shown) + " of " + N(found) + " shown"), small, TextAnchor.MiddleLeft, _hidden ? Fx.Amber : Fx.Dim, false);
+				float qy = panel.y + 58f * s;
+				DrawQuickButtons(panel.x + pad, ref qy, panel.width - 2f * pad, s, lh, gap);
 				return;
 			}
 
@@ -436,14 +541,9 @@ namespace ZeroT.HudDock
 			if (Fx.Button(new Rect(x + half + gap, y, half, lh), "All on", Fx.Lite, false, s)) AllOn();
 			y += lh + gap;
 
-			// ---- VPB's Close All / Create Gallery (same calls VPB Random Look makes); greyed out while VPB is not loaded
-			bool vpbUp = VpbUp();
-			bool wasEnabled = GUI.enabled;
-			GUI.enabled = wasEnabled && vpbUp;
-			if (Fx.Button(new Rect(x, y, half, lh), "Close All", Fx.Lite, false, s, false)) VpbCall("VPB.Gallery", "CloseAll", "Close All");
-			if (Fx.Button(new Rect(x + half + gap, y, half, lh), "Create Gallery", Fx.Lite, false, s, false)) VpbCall("VPB.VamHookPlugin", "OpenCreateGallery", "Create Gallery");
-			GUI.enabled = wasEnabled;
-			y += lh + 10f * s;
+			// ---- the quick buttons: VPB's Close All / Create Gallery + one on / off per scene atom (the collapsed bar has the same four)
+			DrawQuickButtons(x, ref y, w, s, lh, gap);
+			y += 6f * s;
 
 			Fx.Section(new Rect(x, y, w, 16f * s), Caption(shown, found), s);
 			y += 22f * s;
@@ -551,6 +651,8 @@ namespace ZeroT.HudDock
 			catch (Exception ex) { Logger.LogWarning("HUD Dock: " + label + ": " + (ex.InnerException != null ? ex.InnerException.Message : ex.Message)); }
 		}
 
+		private static string Fit(string t, int n) { return t.Length <= n ? t : t.Substring(0, n - 1) + "~"; }
+
 		private void HandleDragResize(Rect panel, float s, bool collapsed)
 		{
 			Rect title = new Rect(panel.x, panel.y, panel.width - 130f * s, 30f * s);
@@ -558,7 +660,7 @@ namespace ZeroT.HudDock
 			if (!collapsed)
 			{
 				Rect grip = new Rect(panel.xMax - 20f * s, panel.yMax - 20f * s, 18f * s, 18f * s);
-				GUI.Label(grip, "↘");
+				Fx.Grip(panel);   // the skin's own resize mark (drawn rules, no font glyph)
 				if (e.type == EventType.MouseDown && grip.Contains(e.mousePosition))
 				{
 					_resizing = true; _resizeStartMouse = e.mousePosition; _resizeStartSize = new Vector2(_win.width, _win.height); e.Use(); return;

@@ -158,6 +158,9 @@ def sim_logic(name):
 def sim_ui(name):
     if not os.path.exists(os.path.join(SIM, 'check.ps1')):
         return True
+    if not os.path.exists(UISIM):
+        print('ui check  %-18s FAILED: uisim.exe is missing (build it: dotnet build UiSim/Runner/Runner.csproj -c Release -o UiSim/bin) - an empty result is NOT "clean"' % name)
+        return False
     inp = os.path.join(SIM, 'in')
     os.makedirs(inp, exist_ok=True)
     shutil.copy(os.path.join(ART, P[name][1]), inp)
