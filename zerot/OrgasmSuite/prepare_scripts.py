@@ -35,6 +35,10 @@ ifmissing = set()
 def zopen(key):
     p = os.path.join(KEEP, PKG[key])
     if not os.path.exists(p):
+        alt = os.path.join(VAM, 'moved', PKG[key])   # an older version the user moved out of AddonPackages (BodyLanguage Lite .38)
+        if os.path.exists(alt):
+            p = alt
+    if not os.path.exists(p):
         sys.exit('missing package: ' + p)
     return zipfile.ZipFile(p)
 
