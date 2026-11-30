@@ -684,6 +684,57 @@ public static class SuiteScenario
 		St(h, 8f);
 		h.Check(SlotUrls(woman2).Count == before, "AutoAttach=false: the suite never touches a Person");
 		h.Set("Suite", "AutoAttach", "true");
+		// ---- 13. BodyLanguage is women only and one Person at a time; Remove / Emergency reset
+		if (Environment.GetEnvironmentVariable("SUITE_DEBUG") != null) Console.WriteLine("  DEBUG stage 13 errors=" + Sim.Errors.Count);
+		var sp = h.Plugin.GetType();
+		var smap = (Dictionary<string, string>)sp.GetField("_status", All).GetValue(h.Plugin);
+		Func<string, bool> held = uid => { var c = Cfg(h, uid); return (bool)c.GetType().GetField("Held").GetValue(c); };
+		Func<string, string> engine = uid => { var c = Cfg(h, uid); return (string)c.GetType().GetField("Engine").GetValue(c); };
+		const string BlDll = "BodyLanguage/ZeroT.OrgasmSuite.BodyLanguage.dll";
+		SetCfg(h, "Man", "Engine", "BodyLanguage");   // clicked on a man by accident (or an old saved choice)
+		St(h, 12f);
+		h.Check(!Has(man2, BlDll), "a man is never given BodyLanguage");
+		h.Check(engine("Man") == "Lite" && Has(man2, "BodyLanguage_Lite/ZeroT.OrgasmSuite.BodyLanguageLite.dll"), "...his choice goes back to Lite");
+		SetCfg(h, "Woman", "Engine", "BodyLanguage");
+		St(h, 25f);
+		h.Check(Has(woman2, BlDll), "a woman on BodyLanguage has it (the man did not block her)");
+		var anna = Person(h, "Anna", false);
+		SetCfg(h, "Anna", "Engine", "BodyLanguage");
+		St(h, 20f);
+		string annaStatus; smap.TryGetValue("Anna", out annaStatus);
+		h.Check(!Has(anna, BlDll) && annaStatus != null && annaStatus.Contains("Woman has it"), "a second woman is told WHO has BodyLanguage ('" + (annaStatus ?? "").Replace("\n", " | ").Trim() + "')");
+
+		// Remove from this person: only Woman, nothing attaches meanwhile, she waits
+		sp.GetMethod("StartRemove", All).Invoke(h.Plugin, new object[] { woman2, false });
+		St(h, 10f);
+		h.Check(!SlotUrls(woman2).Any(u => u.Contains("OrgasmSuite")), "Remove this person: every suite script is off Woman");
+		h.Check(held("Woman") && !held("Man"), "...she waits (Held), the others are not held");
+		h.Check(Has(man2, "BodyLanguage_Lite/ZeroT.OrgasmSuite.BodyLanguageLite.dll"), "...Man is untouched");
+		St(h, 20f);
+		h.Check(Has(anna, BlDll), "the second woman can have BodyLanguage now that Woman gave it up");
+		h.Check(!SlotUrls(woman2).Any(u => u.Contains("OrgasmSuite")), "...and Woman is not added again by itself");
+
+		// Emergency reset: everything, CoreControl too, in order, nothing re-added
+		sp.GetMethod("StartRemove", All).Invoke(h.Plugin, new object[] { null, true });
+		St(h, 25f);
+		bool anyLeft = false;
+		foreach (var a in h.Sc.atoms.ToArray()) if (a != null && (a.type == "Person" || a.type == "CoreControl") && SlotUrls(a).Any(u => u.Contains("OrgasmSuite"))) anyLeft = true;
+		h.Check(!anyLeft, "Emergency reset: no suite script is left on any Person or CoreControl");
+		h.Check(held("Woman") && held("Man") && held("Anna"), "...every Person waits (Held)");
+		St(h, 15f);
+		anyLeft = false;
+		foreach (var a in h.Sc.atoms.ToArray()) if (a != null && (a.type == "Person" || a.type == "CoreControl") && SlotUrls(a).Any(u => u.Contains("OrgasmSuite"))) anyLeft = true;
+		h.Check(!anyLeft, "...and nothing comes back by itself");
+		h.Plugin.GetType().GetMethod("Release", All).Invoke(h.Plugin, new object[] { "Woman", true });
+		St(h, 30f);
+		h.Check(Has(woman2, BlDll) && !Has(anna, BlDll), "'Add to this person' brings Woman back with BodyLanguage; the other woman still waits");
+		// a reset while a scene loads waits instead of touching anything
+		h.Sc.isLoading = true;
+		sp.GetMethod("StartRemove", All).Invoke(h.Plugin, new object[] { null, true });
+		h.Sc.isLoading = false;
+		St(h, 3f);
+		h.Check(Has(woman2, BlDll), "Emergency reset while a scene is loading is refused (nothing touched)");
+
 		foreach (var e in loadErrors) Console.WriteLine("  load error: " + e);
 		h.Check(loadErrors.Count == 0, "no script failed to load or Init over the whole run (" + loadErrors.Count + " errors)");
 

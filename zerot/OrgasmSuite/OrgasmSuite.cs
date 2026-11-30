@@ -418,6 +418,7 @@ namespace ZeroT.OrgasmSuite
 			SuperController sc = SuperController.singleton;
 			if (sc == null) return;
 			if (sc.isLoading) { _wasLoading = true; return; }
+			if (_removing) { ProcessRemove(); return; }
 			TrackBodyLanguageOrgasm();
 			TrackRandomLook();
 			if (_wasLoading)
@@ -494,7 +495,8 @@ namespace ZeroT.OrgasmSuite
 			{
 				Atom a = _people[i];
 				PersonCfg cfg = CfgFor(a.uid);
-				if (cfg.Held) { _status[a.uid] = "Not added: 'Auto-add on scene load' is off. Press 'Add to this Person' to add the suite here."; continue; }
+				if (cfg.Engine == "BodyLanguage" && !IsFemale(a)) { cfg.Engine = "Lite"; Logger.LogInfo("Orgasm Suite: " + a.uid + " is a man: BodyLanguage works on women only, switched to Lite."); SavePeople(); }
+				if (cfg.Held) { _status[a.uid] = "Not added (auto-add on scene load is off, or the suite was removed / reset here). Press 'Add to this Person' to add it."; continue; }
 				MVRPluginManager mgr = FindManager(a);
 				if (mgr == null) { _status[a.uid] = "VaM's plugin manager is not ready on " + a.uid; continue; }
 				bool lite = cfg.Engine != "BodyLanguage";
@@ -503,9 +505,10 @@ namespace ZeroT.OrgasmSuite
 				StringBuilder st = new StringBuilder();
 				string s;
 				// engine first (everything else listens to it), then the hub, then the outputs
-				bool wantFull = on && !lite && BodyLanguageFree(a);
+				string why = "";
+				bool wantFull = on && !lite && BodyLanguageFree(a, out why);
 				attachedOne = Apply(a, mgr, lite ? Lite : Full, on && (lite || wantFull), ref attachedOne, out s); st.AppendLine((lite ? Lite : Full).Label + ": " + s);
-				if (!lite && on && !wantFull) st.AppendLine("  BodyLanguage is a single-instance script: another Person already runs it.");
+				if (!lite && on && !wantFull) st.AppendLine("  " + why);
 				attachedOne = Apply(a, mgr, lite ? Full : Lite, false, ref attachedOne, out s);
 				attachedOne = Apply(a, mgr, Sexy, on && cfg.Fluids, ref attachedOne, out s); st.AppendLine(Sexy.Label + ": " + s);
 				attachedOne = Apply(a, mgr, Bridge, needBridge, ref attachedOne, out s); st.AppendLine(Bridge.Label + ": " + s);
@@ -739,6 +742,87 @@ namespace ZeroT.OrgasmSuite
 		private void SetStatus(string key, string text) { _status[key] = text; }
 
 		// the user adds the suite to a held Person (or touches one of its switches): from now on it is managed like any other
+		// ------------------------------------------------------------------ remove / emergency reset
+		// Takes the suite's OWN scripts off one Person (or everything, CoreControl included), one script every 0.3 s - dependants first, engines last - and
+		// never while a scene is loading. Nothing is attached meanwhile; afterwards the Persons wait ("Add to this person") instead of being added again at once.
+		// A script that somebody else loaded (a .var's own plugin) is never touched. BodyLanguage's own statics can only be cleared by restarting VaM.
+		private readonly List<KeyValuePair<string, Comp>> _removeQueue = new List<KeyValuePair<string, Comp>>();
+		private bool _removing;
+		private float _nextRemoveStep, _resetArmedUntil;
+		private int _removedCount;
+		private string _removeLabel = "";
+		private static readonly Comp[] RemoveOrder = { FullHud, LiteHud, Tremble, Sexy, Bridge, Lite, Full, Zaje };
+
+		private void StartRemove(Atom only, bool all)
+		{
+			SuperController sc = SuperController.singleton;
+			if (sc == null) return;
+			if (sc.isLoading) { SetMessage("A scene is loading - try again in a moment."); return; }
+			try
+			{
+				_removeQueue.Clear(); _removedCount = 0;
+				foreach (KeyValuePair<string, BlTrack> kv in _blTrack)
+				{
+					if (!kv.Value.Started) continue;
+					try { Atom ta = sc.GetAtomByUid(kv.Key); if (ta != null) StopTremble(ta, kv.Value); } catch { }
+				}
+				List<Atom> atoms = sc.GetAtoms();
+				for (int c = 0; c < RemoveOrder.Length; c++)
+				{
+					Comp comp = RemoveOrder[c];
+					for (int i = 0; atoms != null && i < atoms.Count; i++)
+					{
+						Atom a = atoms[i];
+						if (a == null) continue;
+						if (comp == Zaje) { if (!all || a.type != "CoreControl") continue; }
+						else if (a.type != "Person" || (!all && a != only)) continue;
+						MVRPluginManager mgr = FindManager(a);
+						if (mgr != null && OurSlot(mgr, comp) != null) _removeQueue.Add(new KeyValuePair<string, Comp>(a.uid, comp));
+					}
+				}
+				for (int i = 0; atoms != null && i < atoms.Count; i++)
+					if (atoms[i] != null && atoms[i].type == "Person" && (all || atoms[i] == only)) CfgFor(atoms[i].uid).Held = true;   // not added again until asked
+				_removeLabel = all ? "Emergency reset" : "Remove";
+				_removing = true; _nextRemoveStep = 0f;
+				Logger.LogInfo("Orgasm Suite: " + _removeLabel + ": " + _removeQueue.Count + " script(s) to take off" + (all ? " (everything)" : " (" + only.uid + ")"));
+				SetMessage(_removeLabel + ": taking " + _removeQueue.Count + " script(s) off...");
+			}
+			catch (Exception e) { _removing = false; Logger.LogWarning("Orgasm Suite: " + _removeLabel + " failed to start: " + e.Message); SetMessage("Could not start: " + e.Message); }
+		}
+
+		private void ProcessRemove()
+		{
+			float now = Time.realtimeSinceStartup;
+			if (now < _nextRemoveStep) return;
+			_nextRemoveStep = now + 0.3f;
+			SuperController sc = SuperController.singleton;
+			if (_removeQueue.Count == 0)
+			{
+				_removing = false;
+				_scripts.Clear(); _pushed.Clear(); _collisionPushed.Clear(); _attachedAt.Clear(); _blTrack.Clear(); _rl.Clear();
+				_nextScan = now + 1f;
+				SavePeople();
+				Logger.LogInfo("Orgasm Suite: " + _removeLabel + " done: " + _removedCount + " script(s) taken off.");
+				SetMessage(_removeLabel + " done: " + _removedCount + " script(s) taken off. 'Add to this person' brings the suite back.");
+				return;
+			}
+			KeyValuePair<string, Comp> job = _removeQueue[0];
+			_removeQueue.RemoveAt(0);
+			try
+			{
+				Atom a = sc == null ? null : sc.GetAtomByUid(job.Key);
+				MVRPluginManager mgr = a == null ? null : FindManager(a);
+				MVRPlugin slot = mgr == null ? null : OurSlot(mgr, job.Value);
+				if (slot != null)
+				{
+					Logger.LogInfo("Orgasm Suite: " + _removeLabel + ": removing " + job.Value.Label + " from " + job.Key);
+					mgr.RemovePluginWithUID(slot.uid);
+					_removedCount++;
+				}
+			}
+			catch (Exception e) { Logger.LogWarning("Orgasm Suite: " + _removeLabel + ": could not remove " + job.Value.Label + " from " + job.Key + ": " + e.Message); }
+		}
+
 		private void Release(string uid, bool turnOn)
 		{
 			PersonCfg c = CfgFor(uid);
@@ -827,20 +911,24 @@ namespace ZeroT.OrgasmSuite
 
 		// BodyLanguage keeps a static singleton: one Person at a time. Whoever already has it keeps it; only when nobody does the
 		// Person that sorts first among those asking gets it
-		private bool BodyLanguageFree(Atom forAtom)
+		private bool BodyLanguageFree(Atom forAtom, out string why)
 		{
+			why = "";
+			// BodyLanguage removes itself from a man ("Please put BodyLanguage on a female atom"): a man can neither run it nor block it
+			if (!IsFemale(forAtom)) { why = "BodyLanguage works on a female Person only: men use Lite."; return false; }
 			if (Instance(forAtom, Full) != null) return true;
 			for (int i = 0; i < _people.Count; i++)
 			{
 				Atom o = _people[i];
-				if (o != forAtom && Instance(o, Full) != null) return false;
+				if (o == forAtom || !IsFemale(o)) continue;
+				if (Instance(o, Full) != null) { why = "BodyLanguage runs on one Person at a time: " + o.uid + " has it. Switch it off there first (Mode > BodyLanguage off, or 'Remove from this person')."; return false; }
 			}
 			for (int i = 0; i < _people.Count; i++)
 			{
 				Atom o = _people[i];
-				if (o == forAtom) continue;
+				if (o == forAtom || !IsFemale(o)) continue;
 				PersonCfg c = CfgFor(o.uid);
-				if (c.Active && c.Engine == "BodyLanguage" && string.CompareOrdinal(o.uid, forAtom.uid) < 0) return false;
+				if (c.Active && c.Engine == "BodyLanguage" && string.CompareOrdinal(o.uid, forAtom.uid) < 0) { why = "BodyLanguage is waiting: " + o.uid + " asked for it first."; return false; }
 			}
 			return true;
 		}
@@ -1118,6 +1206,22 @@ namespace ZeroT.OrgasmSuite
 			y += lh;
 			// ---- auto-add on scene load: off = nothing is attached to a Person until it is added here
 			if (Fx.Toggle(new Rect(x, y, w, lh), "Auto-add on scene load", _autoAddOnLoad.Value, Fx.Amber, s, false)) SetAutoAddOnLoad(!_autoAddOnLoad.Value);
+			y += lh;
+			// ---- take it off: this Person only / everything (two clicks)
+			{
+				float hw0 = (w - gap) / 2f;
+				bool armed = Time.realtimeSinceStartup < _resetArmedUntil;
+				if (Fx.Button(new Rect(x, y, hw0, lh), _removing ? "Removing..." : "Remove this person", Fx.Lite, false, s, false) && !_removing)
+				{
+					Atom selAtom = SuperController.singleton == null || string.IsNullOrEmpty(_uid) ? null : SuperController.singleton.GetAtomByUid(_uid);
+					if (selAtom != null) StartRemove(selAtom, false); else SetMessage("No Person selected.");
+				}
+				if (Fx.Button(new Rect(x + hw0 + gap, y, hw0, lh), armed ? "Click again: RESET ALL" : "Emergency reset", Fx.Amber, armed, s, false) && !_removing)
+				{
+					if (armed) { _resetArmedUntil = 0f; StartRemove(null, true); }
+					else { _resetArmedUntil = Time.realtimeSinceStartup + 4f; SetMessage("Emergency reset removes EVERY suite script from every Person and CoreControl. Click again within 4 s to do it."); }
+				}
+			}
 			y += lh + 8f * s;
 
 			// ---- mode: each engine is its own switch for this Person (click the lit one to turn it off, the other one to change over)
@@ -1130,10 +1234,15 @@ namespace ZeroT.OrgasmSuite
 				if (liteOn) cfg.ModeOn = false; else { cfg.Engine = "Lite"; cfg.ModeOn = true; }
 				changed = true;
 			}
-			if (Fx.Button(new Rect(x + ew + gap, y, ew, lh), fullOn ? "BodyLanguage on" : "BodyLanguage off", Fx.Full, fullOn, s, false) && cfg != null)
+			bool selFemale = true; { bool fv; if (!string.IsNullOrEmpty(_uid) && _female.TryGetValue(_uid, out fv)) selFemale = fv; }
+			if (Fx.Button(new Rect(x + ew + gap, y, ew, lh), fullOn ? "BodyLanguage on" : (selFemale ? "BodyLanguage off" : "BL: women only"), Fx.Full, fullOn, s, false) && cfg != null)
 			{
-				if (fullOn) cfg.ModeOn = false; else { cfg.Engine = "BodyLanguage"; cfg.ModeOn = true; }
-				changed = true;
+				if (!selFemale && !fullOn) SetMessage("BodyLanguage works on a female Person only - men use Lite.");
+				else
+				{
+					if (fullOn) cfg.ModeOn = false; else { cfg.Engine = "BodyLanguage"; cfg.ModeOn = true; }
+					changed = true;
+				}
 			}
 			y += lh + 10f * s;
 
@@ -1400,7 +1509,7 @@ namespace ZeroT.OrgasmSuite
 			if (!collapsed)
 			{
 				Rect grip = new Rect(panel.xMax - 20f * s, panel.yMax - 20f * s, 18f * s, 18f * s);
-				GUI.Label(grip, "↘");
+				Fx.Grip(panel);   // the skin's own resize mark (no font glyph)
 				if (e.type == EventType.MouseDown && grip.Contains(e.mousePosition))
 				{
 					_resizing = true; _resizeStartMouse = e.mousePosition; _resizeStartSize = new Vector2(_win.width, _win.height); e.Use(); return;
