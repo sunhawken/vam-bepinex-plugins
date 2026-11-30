@@ -57,6 +57,16 @@ public sealed class OrificeDynamicsStandalone : BaseUnityPlugin
 
 	private readonly HashSet<int> _collisionApplied = new HashSet<int>();
 
+	// Active = false really takes the standalone core off the female Persons (its plugin slot is removed, so the script's own shutdown restores what it changed);
+	// the Persons it was taken from come back when it is switched on again, whatever AutoAttachFemale says
+	private readonly HashSet<string> _removedByOff = new HashSet<string>();
+
+	private bool _wantRemove;
+
+	private float _nextRemoveScan;
+
+	private const string CoreMarker = "OrificeDynamicsStandalone34/OrificeDynamics.Core.dll";
+
 	private string _selectedUid = "";
 
 	private string _status = "Waiting for a female Person atom.";
@@ -202,6 +212,11 @@ public sealed class OrificeDynamicsStandalone : BaseUnityPlugin
 
 	private void Update()
 	{
+		if (!_active.Value && (_wantRemove || Time.realtimeSinceStartup >= _nextRemoveScan))
+		{
+			_nextRemoveScan = Time.realtimeSinceStartup + 2.5f;
+			RemoveOwnSlots();
+		}
 		if (_active.Value && Time.realtimeSinceStartup >= _nextScan)
 		{
 			_nextScan = Time.realtimeSinceStartup + 2.5f;
@@ -293,16 +308,17 @@ public sealed class OrificeDynamicsStandalone : BaseUnityPlugin
 					_selectedUid = _people[0].uid;
 				}
 			}
-			if (!_autoAttach.Value || !_installed)
+			if ((!_autoAttach.Value && _removedByOff.Count == 0) || !_installed)
 			{
 				return;
 			}
 			for (int j = 0; j < _people.Count; j++)
 			{
 				Atom val3 = _people[j];
-				if (!_instances.ContainsKey(val3.uid) && !HasDynamicsSlot(FindManager(val3)))
+				if (!_instances.ContainsKey(val3.uid) && !HasDynamicsSlot(FindManager(val3)) && (_autoAttach.Value || _removedByOff.Contains(val3.uid)))
 				{
 					AddToPerson(val3);
+					_removedByOff.Remove(val3.uid);
 				}
 			}
 		}
@@ -631,17 +647,86 @@ public sealed class OrificeDynamicsStandalone : BaseUnityPlugin
 
 	private void ApplyActiveEffects(bool on)
 	{
-		foreach (KeyValuePair<string, MVRScript> instance in _instances)
+		if (!on)
 		{
-			if ((Object)(object)instance.Value != (Object)null)
+			// Off takes it off: the standalone core's plugin slot is removed from every female Person (VaM then runs the script's own shutdown cleanup).
+			// A slot of the original .var is not ours and stays. While a scene is loading it waits (Update tries again).
+			_wantRemove = true;
+			RemoveOwnSlots();
+			foreach (KeyValuePair<string, MVRScript> instance in _instances)
 			{
-				((Behaviour)instance.Value).enabled = on;
+				if ((Object)(object)instance.Value != (Object)null)
+				{
+					((Behaviour)instance.Value).enabled = false;
+				}
+			}
+			return;
+		}
+		_wantRemove = false;
+		_status = "Switched on.";
+		_nextScan = 0f;
+	}
+
+	// removes the standalone core's slot from every female Person; returns how many were removed (-1: a scene is loading, nothing touched)
+	private int RemoveOwnSlots()
+	{
+		SuperController singleton = SuperController.singleton;
+		if ((Object)(object)singleton == (Object)null || singleton.isLoading)
+		{
+			return -1;
+		}
+		int removed = 0;
+		try
+		{
+			List<Atom> atoms = singleton.GetAtoms();
+			FieldInfo field = typeof(MVRPluginManager).GetField("plugins", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
+			for (int i = 0; atoms != null && i < atoms.Count; i++)
+			{
+				Atom atom = atoms[i];
+				if ((Object)(object)atom == (Object)null || (Object)(object)FemaleSelector(atom) == (Object)null)
+				{
+					continue;
+				}
+				MVRPluginManager manager = FindManager(atom);
+				IEnumerable<MVRPlugin> slots = (manager != null && field != null) ? (field.GetValue(manager) as IEnumerable<MVRPlugin>) : null;
+				if (slots == null)
+				{
+					continue;
+				}
+				List<string> ours = new List<string>();
+				foreach (MVRPlugin slot in slots)
+				{
+					string url = (slot != null && slot.pluginURLJSON != null) ? ((JSONStorableString)slot.pluginURLJSON).val : null;
+					if (!string.IsNullOrEmpty(url) && url.Replace('\\', '/').IndexOf(CoreMarker, StringComparison.OrdinalIgnoreCase) >= 0)
+					{
+						ours.Add(slot.uid);
+					}
+				}
+				for (int k = 0; k < ours.Count; k++)
+				{
+					manager.RemovePluginWithUID(ours[k]);
+					removed++;
+					_removedByOff.Add(atom.uid);
+					Logger.LogInfo((object)("Orifice Dynamics: switched off - removed the standalone core from " + atom.uid));
+				}
+			}
+			_instances.Clear();
+			_pending.Clear();
+			_wantRemove = false;
+			if (removed > 0)
+			{
+				_status = "Switched off: removed from " + removed + " female Person(s). Switch on to bring it back.";
+			}
+			else if (!_active.Value)
+			{
+				_status = "Switched off.";
 			}
 		}
-		if (on)
+		catch (Exception e)
 		{
-			_nextScan = 0f;
+			Report("Could not remove the standalone core", e);
 		}
+		return removed;
 	}
 
 	private void SetScale(float value)
@@ -688,10 +773,17 @@ public sealed class OrificeDynamicsStandalone : BaseUnityPlugin
 		}
 		else if (!_instances.TryGetValue(val.uid, out value) || (Object)(object)value == (Object)null)
 		{
-			GUILayout.Label("Orifice Dynamics is not active on this female Person.", _text, new GUILayoutOption[0]);
-			if (GUILayout.Button("Attach standalone core", new GUILayoutOption[1] { GUILayout.Height(29f) }))
+			if (!_active.Value)
 			{
-				AddToPerson(val);
+				GUILayout.Label("Orifice Dynamics is switched off (title bar On / HUD Dock): the core is removed from the female Persons. Switch it on to bring it back.", _text, new GUILayoutOption[0]);
+			}
+			else
+			{
+				GUILayout.Label("Orifice Dynamics is not active on this female Person.", _text, new GUILayoutOption[0]);
+				if (GUILayout.Button("Attach standalone core", new GUILayoutOption[1] { GUILayout.Height(29f) }))
+				{
+					AddToPerson(val);
+				}
 			}
 		}
 		else

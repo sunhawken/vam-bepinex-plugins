@@ -29,3 +29,4 @@ zerot/UiSim/hosts/
 zerot/UiSim/cache/
 __pycache__/
 zerot/OrgasmSuite/build/
+zerot/OrificeDynamicsStandalone/*.before-*
