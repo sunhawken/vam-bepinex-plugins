@@ -209,7 +209,7 @@ namespace ZeroT.ClothingKitButton
 					for (int k = 0; k < cs.clothingItems.Length; k++)
 					{
 						DAZClothingItem item = cs.clothingItems[k];
-						if (item == null || !item.active || string.IsNullOrEmpty(item.uid) || !remembered.Contains(item.uid)) continue;
+						if (item == null || !item.active || string.IsNullOrEmpty(item.uid) || !remembered.Contains(item.uid) || IsCreatorItem(item, cs)) continue;
 						string key = atom.uid + "|" + item.uid;
 						int n; attempts.TryGetValue(key, out n);
 						float t; nextTry.TryGetValue(key, out t);
@@ -249,6 +249,12 @@ namespace ZeroT.ClothingKitButton
 			DAZDynamicItemUI ddiui = card.GetComponent<DAZDynamicItemUI>();
 			if (ddiui == null || ddiui.rawImage == null) return;
 			Transform host = ddiui.rawImage.transform;
+			if (IsCreatorItem(item, ui.characterSelector))   // the "Clothing Creator" card is a tool, not a garment: no button (and remove one an earlier pass made)
+			{
+				Transform old = host.Find(ButtonName);
+				if (old != null) { for (int i = buttons.Count - 1; i >= 0; i--) if (buttons[i].Go == old.gameObject) buttons.RemoveAt(i); Destroy(old.gameObject); }
+				return;
+			}
 			Transform existing = host.Find(ButtonName);
 			if (existing != null)
 			{
@@ -259,6 +265,14 @@ namespace ZeroT.ClothingKitButton
 			b.Item = item; b.Selector = ui.characterSelector;
 			BuildButton(b, host, ddiui);
 			buttons.Add(b);
+		}
+
+		private static bool IsCreatorItem(DAZClothingItem item, DAZCharacterSelector cs)
+		{
+			if (item == null) return true;
+			if (cs != null && (item == cs.femaleClothingCreatorItem || item == cs.maleClothingCreatorItem)) return true;
+			string name = item.displayName ?? "";
+			return name == "Clothing Creator" || (item.uid != null && item.uid.IndexOf("ClothingCreator", StringComparison.OrdinalIgnoreCase) >= 0);
 		}
 
 		private void BuildButton(CardButton b, Transform host, DAZDynamicItemUI ddiui)
@@ -369,7 +383,8 @@ namespace ZeroT.ClothingKitButton
 			{
 				SuperController sc = SuperController.singleton;
 				if (sc == null || sc.isLoading) { Say("a scene is loading - try again in a moment"); return; }
-				if (b.Item == null || !b.Item.active) { Say("put '" + b.Item.displayName + "' on first (tick its checkbox), then press +K"); return; }
+				if (b.Item == null || IsCreatorItem(b.Item, b.Selector)) return;
+				if (!b.Item.active) { Say("put '" + b.Item.displayName + "' on first (tick its checkbox), then press +K"); return; }
 				bool has = Inspect(b.Item);
 				b.Busy = true;
 				SetState(b, "busy");
