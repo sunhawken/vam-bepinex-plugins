@@ -20,7 +20,9 @@ namespace ZeroT.ClothingKitButton
 	//
 	// An item needs an MVRPluginManager (its plugin slots). Items made with one already have it; for an item without one it is ADDED at run time
 	// (experimental): on the item's own binary-storable object, like the clothing's .vaj "components" list does when VaM builds the item.
-	// Plugin lists of such an item are not part of the item file, so they are not there after a scene load - press the button again.
+	// Plugin lists of such an item are not part of the item file (and an item inside a .var cannot be edited at all), so the plugin REMEMBERS which clothing items
+	// got the kit (by the item's own uid - for a .var item that is 'Package.N:/Custom/Clothing/...vam') and puts it on again, by itself, whenever a female Person wears one
+	// of them after a scene has loaded (Kit.AutoApplyToRememberedItems). Pressing a green button forgets the item.
 	[BepInPlugin("com.zerot.clothingkitbutton", "Clothing Kit Button", "1.0.0")]
 	public sealed class ClothingKitButtonPlugin : BaseUnityPlugin
 	{
@@ -33,6 +35,15 @@ namespace ZeroT.ClothingKitButton
 		private readonly List<CardButton> buttons = new List<CardButton>();
 		private float nextSweep, nextRefresh;
 		private FieldInfo toggleMapField;
+		private ConfigEntry<bool> cfgAuto;
+		private ConfigEntry<float> cfgAutoDelay;
+		private readonly HashSet<string> remembered = new HashSet<string>();
+		private readonly Dictionary<string, int> attempts = new Dictionary<string, int>();
+		private readonly Dictionary<string, float> nextTry = new Dictionary<string, float>();
+		private readonly HashSet<string> autoBusy = new HashSet<string>();
+		private float loadedAt, nextAuto;
+		private bool wasLoading = true;
+		private string MemoryPath { get { return System.IO.Path.Combine(System.IO.Path.Combine(System.IO.Path.Combine(System.IO.Path.Combine(Paths.GameRootPath, "Saves"), "PluginData"), "ZeroT"), System.IO.Path.Combine("ClothingKit", "items.txt")); } }
 
 		private sealed class CardButton
 		{
@@ -57,6 +68,9 @@ namespace ZeroT.ClothingKitButton
 			cfgVerbose = Config.Bind<bool>("General", "Verbose", false, "Log every step of a kit application.");
 			cfgSweepSeconds = Config.Bind<float>("Button", "SweepSeconds", 3f, "How often cards that already exist are checked for a missing button (1 - 30).");
 			cfgSize = Config.Bind<float>("Button", "Scale", 1f, "Size of the button relative to its default (0.5 - 3). Default = the top-left 26% x 15% of the preview picture.");
+			cfgAuto = Config.Bind<bool>("Kit", "AutoApplyToRememberedItems", true, "Put the kit on again by itself when a female Person wears a clothing item that got it before (var items cannot keep it in the item file; a scene load forgets a manager added at run time).");
+			cfgAutoDelay = Config.Bind<float>("Kit", "AutoApplySettleSeconds", 8f, "Seconds after a scene finished loading before remembered items are given the kit again (0 - 60).");
+			LoadMemory();
 			Kit.StopperUrl = Config.Bind<string>("Kit", "StopperUrl", Kit.StopperUrl, "Plugin 1: the clothing plugin manager.").Value;
 			Kit.ShaderLoaderUrl = Config.Bind<string>("Kit", "ShaderLoaderUrl", Kit.ShaderLoaderUrl, "Plugin 2: loads the shader onto the clothing item.").Value;
 			Kit.EzStockingUrl = Config.Bind<string>("Kit", "EzStockingUrl", Kit.EzStockingUrl, "Plugin 3: EZStocking.").Value;
@@ -105,6 +119,7 @@ namespace ZeroT.ClothingKitButton
 				if (cfgActive.Value) { try { Sweep(); } catch (Exception e) { Logger.LogWarning("Clothing Kit Button: sweep: " + e.Message); } }
 				else RemoveAllButtons();
 			}
+			AutoApply(now);
 			if (now >= nextRefresh)
 			{
 				nextRefresh = now + 1f;
@@ -142,6 +157,87 @@ namespace ZeroT.ClothingKitButton
 		{
 			for (int i = 0; i < buttons.Count; i++) if (buttons[i].Go != null) Destroy(buttons[i].Go);
 			buttons.Clear();
+		}
+
+		// ------------------------------------------------------------------ remembered items get the kit again (var clothing, run-time plugin managers)
+		private void LoadMemory()
+		{
+			try
+			{
+				string path = MemoryPath;
+				if (!System.IO.File.Exists(path)) return;
+				string[] lines = System.IO.File.ReadAllText(path).Split((char)10);
+				for (int i = 0; i < lines.Length; i++) { string l = lines[i].Trim((char)13, ' ', (char)9); if (l.Length > 0 && l[0] != '#') remembered.Add(l); }
+			}
+			catch (Exception e) { Logger.LogWarning("Clothing Kit Button: could not read the remembered items: " + e.Message); }
+		}
+
+		private void SaveMemory()
+		{
+			try
+			{
+				string path = MemoryPath;
+				System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path));
+				StringBuilder sb = new StringBuilder();
+				sb.Append("# Clothing Kit Button: clothing items (uid) that got the kit; they get it again when worn").Append((char)10);
+				foreach (string u in remembered) sb.Append(u).Append((char)10);
+				System.IO.File.WriteAllText(path, sb.ToString());
+			}
+			catch (Exception e) { Logger.LogWarning("Clothing Kit Button: could not save the remembered items: " + e.Message); }
+		}
+
+		private void Remember(DAZClothingItem item) { if (item != null && !string.IsNullOrEmpty(item.uid) && remembered.Add(item.uid)) SaveMemory(); }
+		private void Forget(DAZClothingItem item) { if (item != null && !string.IsNullOrEmpty(item.uid) && remembered.Remove(item.uid)) SaveMemory(); }
+
+		private void AutoApply(float now)
+		{
+			SuperController sc = SuperController.singleton;
+			if (sc == null || !cfgActive.Value) return;
+			if (sc.isLoading) { wasLoading = true; return; }
+			if (wasLoading) { wasLoading = false; loadedAt = now; attempts.Clear(); nextTry.Clear(); }
+			if (!cfgAuto.Value || remembered.Count == 0 || now < nextAuto || now < loadedAt + Mathf.Clamp(cfgAutoDelay.Value, 0f, 60f)) return;
+			nextAuto = now + 2f;
+			try
+			{
+				List<Atom> atoms = sc.GetAtoms();
+				for (int i = 0; atoms != null && i < atoms.Count; i++)
+				{
+					Atom atom = atoms[i];
+					if (atom == null || atom.type != "Person" || !atom.on) continue;
+					DAZCharacterSelector cs = atom.GetStorableByID("geometry") as DAZCharacterSelector;
+					if (cs == null || cs.gender != DAZCharacterSelector.Gender.Female || cs.clothingItems == null) continue;
+					for (int k = 0; k < cs.clothingItems.Length; k++)
+					{
+						DAZClothingItem item = cs.clothingItems[k];
+						if (item == null || !item.active || string.IsNullOrEmpty(item.uid) || !remembered.Contains(item.uid)) continue;
+						string key = atom.uid + "|" + item.uid;
+						int n; attempts.TryGetValue(key, out n);
+						float t; nextTry.TryGetValue(key, out t);
+						if (n >= 2 || now < t || autoBusy.Contains(key) || Inspect(item)) continue;
+						attempts[key] = n + 1; nextTry[key] = now + 20f;
+						autoBusy.Add(key);
+						CardButton ghost = new CardButton();
+						ghost.Item = item; ghost.Selector = cs; ghost.Busy = true;
+						StartCoroutine(AutoRun(ghost, key));
+						return;   // one item per pass
+					}
+				}
+			}
+			catch (Exception e) { Logger.LogWarning("Clothing Kit Button: auto apply: " + e.Message); }
+		}
+
+		private IEnumerator AutoRun(CardButton ghost, string key)
+		{
+			Say("'" + ghost.Item.displayName + "' got the kit before: putting it on again");
+			IEnumerator run = ApplyKit(ghost);
+			while (true)
+			{
+				bool more;
+				try { more = run.MoveNext(); } catch (Exception e) { Logger.LogWarning("Clothing Kit Button: " + e); more = false; }
+				if (!more) break;
+				yield return run.Current;
+			}
+			autoBusy.Remove(key);
 		}
 
 		// ------------------------------------------------------------------ the button
@@ -201,6 +297,7 @@ namespace ZeroT.ClothingKitButton
 		{
 			if (b.State == state) return;
 			b.State = state;
+			if (b.Image == null || b.Label == null) return;   // an automatic apply has no button
 			switch (state)
 			{
 				case "applied": b.Image.color = Applied; b.Label.text = "K"; break;
@@ -297,6 +394,7 @@ namespace ZeroT.ClothingKitButton
 				MVRPluginManager mgr = ManagerOf(b.Item);
 				List<string> uids = mgr == null ? new List<string>() : Kit.KitSlots(InfoOf(mgr));
 				for (int i = 0; i < uids.Count; i++) mgr.RemovePluginWithUID(uids[i]);
+				Forget(b.Item);
 				Say("took the kit off '" + name + "' (" + uids.Count + " plugin(s)); the plugin manager stays");
 			}
 			catch (Exception e) { Say("could not remove the kit: " + e.Message); Logger.LogWarning(e.ToString()); b.Busy = false; SetState(b, "error"); yield break; }
@@ -396,7 +494,9 @@ namespace ZeroT.ClothingKitButton
 			yield return null;
 			Say("'" + name + "': kit on (" + Kit.Make(InfoOf(mgr)).Add.Count + " part(s) still missing)");
 			b.Busy = false;
-			SetState(b, Inspect(item) ? "applied" : "idle");
+			bool on = Inspect(item);
+			if (on) Remember(item);
+			SetState(b, on ? "applied" : "idle");
 		}
 	}
 }

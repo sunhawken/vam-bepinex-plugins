@@ -18,7 +18,9 @@ A second click on a green button takes the shader loader and EZStocking off agai
 - Nothing is changed unless all five package files are registered (the three scripts, the shader bundle and Stocking.json).
 - Settings: `BepInEx\config\com.zerot.clothingkitbutton.cfg` (Active, Button.Scale, Kit.* URLs).
 
+## Var clothing (items inside a .var)
+The button is on every female clothing card, var or local. A var item cannot be edited, and a plugin manager added to an item at run time is not saved with the scene, so the plugin **remembers the clothing items that got the kit** (their own uid, e.g. `Package.1:/Custom/Clothing/Female/x/x.vam`, in `Saves\PluginData\ZeroT\ClothingKit\items.txt`) and puts the kit on again, by itself, when a female Person wears one of them (`Kit.AutoApplyToRememberedItems`, default on; 8 s after a scene finished loading, at most twice per item and scene load). Pressing a green button forgets the item. A new package version is a new uid: press the button once on it.
+
 ## Limits
 - Not run in VaM yet. `KitPlan.cs` (what to add / remove) is tested on its own; the rest needs VaM.
-- A plugin list added to an item that had no plugin manager is not part of the item file: after a scene load press the button again.
 - Plugin-security prompts of VaM still apply to scripts from var packages.
