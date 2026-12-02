@@ -4,12 +4,15 @@ A small **+K** button in the top-left corner of the preview picture of every *fe
 
 One click puts the stocking kit on that clothing item:
 
-1. `Stopper.ClothingPluginManager.7`
-2. `Regguise.CustomShaderLoader.11`, then its settings are applied: clothing mode, the **Stocking** shader from `Regguise.Shader_Stocking.3` (`stocking.assetbundle`), all material slots, Stocking.json defaults
-3. `lulu.EZStocking.4` (binds to the host clothing item by itself; an item that has an older EZStocking, e.g. .3, gets it replaced; an old `Kit.EzStockingUrl` default of .3 in the config is moved up automatically)
+1. `Stopper.ClothingPluginManager` (newest enabled; .7 here)
+2. `Regguise.CustomShaderLoader` (newest enabled; .11 here), then its settings are applied: clothing mode, the **Stocking** shader from `Regguise.Shader_Stocking` (newest enabled; .3 here) (`stocking.assetbundle`), all material slots, Stocking.json defaults
+3. `lulu.EZStocking` (newest enabled; .4 here) (binds to the host clothing item by itself; an item that has an older EZStocking, e.g. .3, gets it replaced; an old `Kit.EzStockingUrl` default of .3 in the config is moved up automatically)
 
 The button is teal (`+K`), amber while working (`...`), green (`K`) when the item has all three parts running, red (`!K`) after a failure (the reason is in the VaM message log).
 A second click on a green button takes the shader loader and EZStocking off again (Stopper stays).
+
+## Versions: the newest enabled one, automatically
+`Kit.UseNewestVersions` (default on): the kit asks VaM which versions of `Stopper.ClothingPluginManager`, `Regguise.CustomShaderLoader`, `lulu.EZStocking` and `Regguise.Shader_Stocking` are **enabled** and uses the highest of each (re-checked every 5 s and on every click; the log says which versions it uses, and when a higher one is present but not enabled). The `Kit.*Url` entries are only the fallback when a package is not found; switch the option off to use exactly those URLs. An item that carries an older EZStocking / CustomShaderLoader gets it replaced by the newest when you press the button (remembered items: when they are worn). A Stopper that is already on an item is kept whatever its version.
 
 ## How it works (read from VaM's code and the packages)
 - Cards: Harmony postfix on `GenerateDAZDynamicSelectorUI.InstantiateControl` + a sweep every 3 s for cards that already exist. The button is a child of the card's preview `RawImage`, anchored to its top-left (26% x 15%), so it follows the card layout.

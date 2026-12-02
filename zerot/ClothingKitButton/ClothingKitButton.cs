@@ -36,6 +36,10 @@ namespace ZeroT.ClothingKitButton
 		private float nextSweep, nextRefresh;
 		private FieldInfo toggleMapField;
 		private ConfigEntry<bool> cfgAuto;
+		private ConfigEntry<bool> cfgNewest;
+		private float nextVersionCheck;
+		private string lastVersions = "";
+		private string cfgStopper, cfgShaderLoader, cfgEz, cfgBundle, cfgProps;
 		private ConfigEntry<float> cfgAutoDelay;
 		private readonly HashSet<string> remembered = new HashSet<string>();
 		private readonly Dictionary<string, int> attempts = new Dictionary<string, int>();
@@ -73,6 +77,7 @@ namespace ZeroT.ClothingKitButton
 			LoadMemory();
 			Kit.StopperUrl = Config.Bind<string>("Kit", "StopperUrl", Kit.StopperUrl, "Plugin 1: the clothing plugin manager.").Value;
 			Kit.ShaderLoaderUrl = Config.Bind<string>("Kit", "ShaderLoaderUrl", Kit.ShaderLoaderUrl, "Plugin 2: loads the shader onto the clothing item.").Value;
+			cfgNewest = Config.Bind<bool>("Kit", "UseNewestVersions", true, "Use the highest ENABLED version of Stopper.ClothingPluginManager, Regguise.CustomShaderLoader, lulu.EZStocking and Regguise.Shader_Stocking by itself (the URLs below are then only the fallback when a package is not found). Off = exactly the URLs below.");
 			ConfigEntry<string> ezUrl = Config.Bind<string>("Kit", "EzStockingUrl", Kit.EzStockingUrl, "Plugin 3: EZStocking.");
 			// an older build wrote its default into the config file: the kit moves up to EZStocking.4 with it (a URL you changed yourself is left alone)
 			if (string.Equals((ezUrl.Value ?? "").Replace('\\', '/').Trim(), "lulu.EZStocking.3:/Custom/Scripts/lulu/EZStocking/EZStocking.cslist", StringComparison.OrdinalIgnoreCase))
@@ -85,6 +90,8 @@ namespace ZeroT.ClothingKitButton
 			Kit.ShaderBundle = Config.Bind<string>("Kit", "ShaderBundle", Kit.ShaderBundle, "The shader asset bundle the shader loader is pointed at.").Value;
 			Kit.ShaderProperties = Config.Bind<string>("Kit", "ShaderProperties", Kit.ShaderProperties, "The shader's property list (.json).").Value;
 			Kit.ShaderName = Config.Bind<string>("Kit", "ShaderName", Kit.ShaderName, "Which shader of the bundle to select.").Value;
+			cfgStopper = Kit.StopperUrl; cfgShaderLoader = Kit.ShaderLoaderUrl; cfgEz = Kit.EzStockingUrl; cfgBundle = Kit.ShaderBundle; cfgProps = Kit.ShaderProperties;
+			RefreshVersions(true);
 			try
 			{
 				harmony = new Harmony("com.zerot.clothingkitbutton");
@@ -127,6 +134,7 @@ namespace ZeroT.ClothingKitButton
 				if (cfgActive.Value) { try { Sweep(); } catch (Exception e) { Logger.LogWarning("Clothing Kit Button: sweep: " + e.Message); } }
 				else RemoveAllButtons();
 			}
+			RefreshVersions(false);
 			AutoApply(now);
 			if (now >= nextRefresh)
 			{
@@ -165,6 +173,46 @@ namespace ZeroT.ClothingKitButton
 		{
 			for (int i = 0; i < buttons.Count; i++) if (buttons[i].Go != null) Destroy(buttons[i].Go);
 			buttons.Clear();
+		}
+
+		// ------------------------------------------------------------------ newest versions
+		// the highest ENABLED version of a package group, as VaM has it registered ("lulu.EZStocking.4"), or null
+		private static string NewestUid(string group, out int newestAny, out int newestEnabled)
+		{
+			newestAny = 0; newestEnabled = 0;
+			try
+			{
+				VarPackageGroup g = FileManager.GetPackageGroup(group);
+				if (g == null) return null;
+				newestAny = g.NewestVersion; newestEnabled = g.NewestEnabledVersion;
+				return g.NewestEnabledPackage != null ? g.NewestEnabledPackage.Uid : null;
+			}
+			catch { return null; }
+		}
+
+		// every few seconds (and before an apply): the kit's URLs follow the packages that are enabled right now
+		private void RefreshVersions(bool force)
+		{
+			float now = Time.unscaledTime;
+			if (!force && now < nextVersionCheck) return;
+			nextVersionCheck = now + 5f;
+			// start from the config values, then let the newest enabled versions override them
+			Kit.StopperUrl = cfgStopper; Kit.ShaderLoaderUrl = cfgShaderLoader; Kit.EzStockingUrl = cfgEz; Kit.ShaderBundle = cfgBundle; Kit.ShaderProperties = cfgProps;
+			if (!cfgNewest.Value) return;
+			int any, en, notes = 0;
+			StringBuilder hint = new StringBuilder();
+			string st = NewestUid(Kit.StopperGroup, out any, out en); if (any > en) hint.Append(Kit.StopperGroup + "." + any + " is present but not enabled; ");
+			string sl = NewestUid(Kit.ShaderLoaderGroup, out any, out en); if (any > en) hint.Append(Kit.ShaderLoaderGroup + "." + any + " is present but not enabled; ");
+			string ez = NewestUid(Kit.EzStockingGroup, out any, out en); if (any > en) hint.Append(Kit.EzStockingGroup + "." + any + " is present but not enabled; ");
+			string sp = NewestUid(Kit.ShaderPackGroup, out any, out en); if (any > en) hint.Append(Kit.ShaderPackGroup + "." + any + " is present but not enabled; ");
+			notes = hint.Length;
+			Kit.UseVersions(st, sl, ez, sp);
+			string text = Kit.VersionsText() + (notes > 0 ? " | " + hint : "");
+			if (text != lastVersions)
+			{
+				lastVersions = text;
+				Logger.LogInfo("Clothing Kit Button: kit versions: " + text);
+			}
 		}
 
 		// ------------------------------------------------------------------ remembered items get the kit again (var clothing, run-time plugin managers)
@@ -393,6 +441,7 @@ namespace ZeroT.ClothingKitButton
 				if (sc == null || sc.isLoading) { Say("a scene is loading - try again in a moment"); return; }
 				if (b.Item == null || IsCreatorItem(b.Item, b.Selector)) return;
 				if (!b.Item.active) { Say("put '" + b.Item.displayName + "' on first (tick its checkbox), then press +K"); return; }
+				RefreshVersions(true);
 				bool has = Inspect(b.Item);
 				b.Busy = true;
 				SetState(b, "busy");

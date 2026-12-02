@@ -36,6 +36,34 @@ namespace ZeroT.ClothingKitButton
 		public static string ShaderProperties = "Regguise.Shader_Stocking.3:/Custom/Assets/Guise/Stocking.json";
 		public static string ShaderName = "Stocking";
 
+		// the package groups the kit uses and the file each one provides: with "newest version" on, the plugin asks VaM for the highest ENABLED
+		// version of every group and builds the URLs from it (UseVersions); the URLs above are the fallback / the "newest off" values
+		public const string StopperGroup = "Stopper.ClothingPluginManager";
+		public const string ShaderLoaderGroup = "Regguise.CustomShaderLoader";
+		public const string EzStockingGroup = "lulu.EZStocking";
+		public const string ShaderPackGroup = "Regguise.Shader_Stocking";
+		public const string StopperPath = "/Custom/Scripts/Stopper/ClothingPluginManager/ClothingPluginManager.cs";
+		public const string ShaderLoaderPath = "/Custom/Scripts/Regguise/CustomShaderLoader/CustomShaderLoader.cslist";
+		public const string EzStockingPath = "/Custom/Scripts/lulu/EZStocking/EZStocking.cslist";
+		public const string ShaderBundlePath = "/Custom/Assets/Guise/stocking.assetbundle";
+		public const string ShaderPropertiesPath = "/Custom/Assets/Guise/Stocking.json";
+
+		// each argument is a package uid such as "lulu.EZStocking.4" (null / empty = keep the current URL of that part)
+		public static void UseVersions(string stopperUid, string shaderLoaderUid, string ezStockingUid, string shaderPackUid)
+		{
+			if (!string.IsNullOrEmpty(stopperUid)) StopperUrl = stopperUid + ":" + StopperPath;
+			if (!string.IsNullOrEmpty(shaderLoaderUid)) ShaderLoaderUrl = shaderLoaderUid + ":" + ShaderLoaderPath;
+			if (!string.IsNullOrEmpty(ezStockingUid)) EzStockingUrl = ezStockingUid + ":" + EzStockingPath;
+			if (!string.IsNullOrEmpty(shaderPackUid)) { ShaderBundle = shaderPackUid + ":" + ShaderBundlePath; ShaderProperties = shaderPackUid + ":" + ShaderPropertiesPath; }
+		}
+
+		public static string VersionsText()
+		{
+			return Short(StopperUrl) + ", " + Short(ShaderLoaderUrl) + ", " + Short(EzStockingUrl) + ", " + Short(ShaderBundle);
+		}
+
+		private static string Short(string url) { int i = url == null ? -1 : url.IndexOf(':'); return i > 0 ? url.Substring(0, i) : (url ?? ""); }
+
 		public static string UrlOf(Part p)
 		{
 			switch (p)
