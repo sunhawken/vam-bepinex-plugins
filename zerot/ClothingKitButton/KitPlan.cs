@@ -31,7 +31,7 @@ namespace ZeroT.ClothingKitButton
 	{
 		public static string StopperUrl = "Stopper.ClothingPluginManager.7:/Custom/Scripts/Stopper/ClothingPluginManager/ClothingPluginManager.cs";
 		public static string ShaderLoaderUrl = "Regguise.CustomShaderLoader.11:/Custom/Scripts/Regguise/CustomShaderLoader/CustomShaderLoader.cslist";
-		public static string EzStockingUrl = "lulu.EZStocking.3:/Custom/Scripts/lulu/EZStocking/EZStocking.cslist";
+		public static string EzStockingUrl = "lulu.EZStocking.4:/Custom/Scripts/lulu/EZStocking/EZStocking.cslist";
 		public static string ShaderBundle = "Regguise.Shader_Stocking.3:/Custom/Assets/Guise/stocking.assetbundle";
 		public static string ShaderProperties = "Regguise.Shader_Stocking.3:/Custom/Assets/Guise/Stocking.json";
 		public static string ShaderName = "Stocking";

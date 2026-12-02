@@ -6,7 +6,7 @@ One click puts the stocking kit on that clothing item:
 
 1. `Stopper.ClothingPluginManager.7`
 2. `Regguise.CustomShaderLoader.11`, then its settings are applied: clothing mode, the **Stocking** shader from `Regguise.Shader_Stocking.3` (`stocking.assetbundle`), all material slots, Stocking.json defaults
-3. `lulu.EZStocking.3` (binds to the host clothing item by itself)
+3. `lulu.EZStocking.4` (binds to the host clothing item by itself; an item that has an older EZStocking, e.g. .3, gets it replaced; an old `Kit.EzStockingUrl` default of .3 in the config is moved up automatically)
 
 The button is teal (`+K`), amber while working (`...`), green (`K`) when the item has all three parts running, red (`!K`) after a failure (the reason is in the VaM message log).
 A second click on a green button takes the shader loader and EZStocking off again (Stopper stays).

@@ -73,7 +73,15 @@ namespace ZeroT.ClothingKitButton
 			LoadMemory();
 			Kit.StopperUrl = Config.Bind<string>("Kit", "StopperUrl", Kit.StopperUrl, "Plugin 1: the clothing plugin manager.").Value;
 			Kit.ShaderLoaderUrl = Config.Bind<string>("Kit", "ShaderLoaderUrl", Kit.ShaderLoaderUrl, "Plugin 2: loads the shader onto the clothing item.").Value;
-			Kit.EzStockingUrl = Config.Bind<string>("Kit", "EzStockingUrl", Kit.EzStockingUrl, "Plugin 3: EZStocking.").Value;
+			ConfigEntry<string> ezUrl = Config.Bind<string>("Kit", "EzStockingUrl", Kit.EzStockingUrl, "Plugin 3: EZStocking.");
+			// an older build wrote its default into the config file: the kit moves up to EZStocking.4 with it (a URL you changed yourself is left alone)
+			if (string.Equals((ezUrl.Value ?? "").Replace('\\', '/').Trim(), "lulu.EZStocking.3:/Custom/Scripts/lulu/EZStocking/EZStocking.cslist", StringComparison.OrdinalIgnoreCase))
+			{
+				ezUrl.Value = Kit.EzStockingUrl;
+				Config.Save();
+				Logger.LogInfo("Clothing Kit Button: Kit.EzStockingUrl moved from EZStocking.3 to " + Kit.EzStockingUrl);
+			}
+			Kit.EzStockingUrl = ezUrl.Value;
 			Kit.ShaderBundle = Config.Bind<string>("Kit", "ShaderBundle", Kit.ShaderBundle, "The shader asset bundle the shader loader is pointed at.").Value;
 			Kit.ShaderProperties = Config.Bind<string>("Kit", "ShaderProperties", Kit.ShaderProperties, "The shader's property list (.json).").Value;
 			Kit.ShaderName = Config.Bind<string>("Kit", "ShaderName", Kit.ShaderName, "Which shader of the bundle to select.").Value;
