@@ -12,11 +12,12 @@ namespace ZeroT.PackageHotLoader
 	{
 		public static readonly HashSet<string> Off = new HashSet<string>();
 		public static readonly List<string> Loaded = new List<string>();
-		public static string Ensure(string uid)
+		public static readonly List<string> Paths = new List<string>();
+		public static string Ensure(string uid, string relPath)
 		{
-			if (uid == "Newer.Pkg.5") { Loaded.Add(uid); return "substituted:Newer.Pkg.9"; }
 			if (uid == "Broken.Pkg.1") return "failed:VaM did not take it";
-			if (!Off.Contains(uid)) return "missing";
+			if (!Off.Contains(uid) || string.IsNullOrEmpty(relPath)) return "missing";
+			Paths.Add(relPath);
 			Loaded.Add(uid); return "loaded:" + uid;
 		}
 	}
@@ -111,9 +112,10 @@ public static class QvaroBridgeScenario
 		return root.ToString();
 	}
 
-	private static string Request(string game, string job, string kind, string reference, string atom = "")
+	private static string Request(string game, string job, string kind, string reference, string atom = "", string[] pkgs = null)
 	{
 		var q = new JSONClass(); q["job"] = job; q["kind"] = kind; q["ref"] = reference; q["title"] = "card " + job; if (atom.Length > 0) q["atom"] = atom;
+		if (pkgs != null) { var pa = new JSONArray(); foreach (string x in pkgs) { var o = new JSONClass(); o["uid"] = x.Split('|')[0]; o["path"] = x.Split('|')[1]; pa.Add(o); } q["packages"] = pa; }
 		string dir = Path.Combine(game, "Qvaro_Data", "applyvam_queue");
 		Directory.CreateDirectory(dir);
 		string tmp = Path.Combine(dir, job + ".tmp"), fin = Path.Combine(dir, job + ".json");
@@ -246,16 +248,16 @@ public static class QvaroBridgeScenario
 
 		// ---- requirements: the packages the file mentions are made available (switched-off ones through VPB) before the template runs
 		ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Off.Add("Foo.Disabled.1"); ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Off.Add("Host.Pkg.1");
-		string needsJson = "{ \"atoms\": [ { \"id\": \"Person\", \"hair\": \"Foo.Disabled.1:/Custom/Hair/a.vam\", \"cloth\": \"Bar.Missing.2:/Custom/x.vam\", \"self\": \"SELF:/Custom/y\", \"again\": \"Foo.Disabled.1:/Custom/b.vam\", \"plugin\": \"Some.Plugin.latest:/Custom/Scripts/p.cs\", \"n\": \"Newer.Pkg.5:/x\", \"b\": \"Broken.Pkg.1:/x\" } ] }";
+		string needsJson = "{ \"atoms\": [ { \"id\": \"Person\" } ] }";
 		MVR.FileManagementSecure.FileManagerSecure.SimAddText("Host.Pkg.1:/Saves/scene/needs.json", needsJson);
 		FakeAppearanceLoader.Calls.Clear();
-		st = Request(game, "j15", "scene", "Host.Pkg.1:/Saves/scene/needs.json"); h.Step(6f);
+		st = Request(game, "j15", "scene", "Host.Pkg.1:/Saves/scene/needs.json", "", new[] { "Host.Pkg.1|AddonPackages/keep/Host.Pkg.1.DISABLED", "Foo.Disabled.1|AddonPackages/x/Foo.Disabled.1.var", "Bar.Missing.2|AddonPackages/x/Bar.Missing.2.var", "Broken.Pkg.1|AddonPackages/x/Broken.Pkg.1.var" }); h.Step(6f);
 		state = StateOf(st, out msg);
 		h.Check(state == "done" && FakeAppearanceLoader.Calls.Count == 1, "a scene from a switched-off package still gets applied (" + state + ": " + msg + ")");
 		h.Check(ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Contains("Host.Pkg.1") && ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Contains("Foo.Disabled.1"), "its own package and the switched-off package it mentions were loaded by the standalone hot loader (" + string.Join(", ", ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.ToArray()) + ")");
-		h.Check(ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Count == 3, "...each once (the repeated mention and SELF are not asked for again; the version that stood in counts as loaded)");
-		h.Check(msg.Contains("requirements: 6 package(s)") && msg.Contains("3 hot-loaded") && msg.Contains("newer version used: Newer.Pkg.5 -> Newer.Pkg.9") && msg.Contains("3 NOT found") && msg.Contains("Bar.Missing.2") && msg.Contains("Broken.Pkg.1 [VaM did not take it]"), "the result names what was loaded, what stood in, and what was not found and why (" + msg + ")");
-		ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Clear();
+		h.Check(ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Count == 2 && ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Paths.Contains("AddonPackages/x/Foo.Disabled.1.var"), "...each once, with the path Qvaro sent (nothing is scanned or guessed)");
+		h.Check(msg.Contains("requirements (from Qvaro): 4 package(s)") && msg.Contains("2 hot-loaded") && msg.Contains("2 NOT loaded") && msg.Contains("Bar.Missing.2") && msg.Contains("Broken.Pkg.1 [VaM did not take it]"), "the result names what was loaded and what was not, and why (" + msg + ")");
+		ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Clear(); ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Paths.Clear();
 		h.Set("Requirements", "HotLoad", "false");
 		st = Request(game, "j16", "scene", "Saves/scene/Z/Goth Mom.json"); h.Step(4f);
 		state = StateOf(st, out msg);

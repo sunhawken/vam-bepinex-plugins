@@ -228,7 +228,7 @@ namespace ZeroT.QvaroAppearanceBridge
 		}
 
 		// ------------------------------------------------------------------ requirements: hot-load the packages the file needs
-		// The registering itself is done by the standalone ZeroT.PackageHotLoader plugin (no VPB involved); this only asks it, package by package.
+		// The registering itself is done by the standalone ZeroT.PackageHotLoader plugin (no VPB involved); this only asks it, package by package, with the paths Qvaro sent.
 		private string hotSummary = "";
 		private static System.Reflection.MethodInfo ensureMethod;
 		private static bool ensureLooked;
@@ -244,7 +244,7 @@ namespace ZeroT.QvaroAppearanceBridge
 					Type t = null;
 					try { t = asm.GetType("ZeroT.PackageHotLoader.PackageHotLoaderPlugin", false); } catch { }
 					if (t == null) continue;
-					ensureMethod = t.GetMethod("Ensure", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, new Type[] { typeof(string) }, null);
+					ensureMethod = t.GetMethod("Ensure", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, new Type[] { typeof(string), typeof(string) }, null);
 					if (ensureMethod != null) break;
 				}
 			}
@@ -277,51 +277,36 @@ namespace ZeroT.QvaroAppearanceBridge
 			return g != null && g.NewestEnabledPackage != null;
 		}
 
-		private IEnumerator HotLoad(string reference)
+		// Qvaro (running in front of VaM, with its catalog) sends the packages the item needs and VaM lacks: [{"uid":"Author.Pkg.3","path":"AddonPackages/x/Author.Pkg.3.var"}].
+		// Nothing is scanned or indexed here: each one is handed to the loader as given.
+		private IEnumerator HotLoad(JSONNode packages)
 		{
-			List<string> wanted = new List<string>();
-			string host = Template.HostUid(reference);
-			if (host.Length > 0) wanted.Add(host);
-			List<string> hotLoaded = new List<string>(), missing = new List<string>(), subst = new List<string>();
-			int known = 0;
+			List<string> hotLoaded = new List<string>(), missing = new List<string>();
+			int known = 0, total = packages == null ? 0 : packages.Count;
 			System.Reflection.MethodInfo ensure = EnsureMethod();
-
-			// 1. the file's own package first: its text can only be read once VaM has it
-			if (host.Length > 0 && !Registered(host) && ensure != null)
+			for (int i = 0; i < total; i++)
 			{
-				string r = Ask(ensure, host);
-				if (r.StartsWith("loaded:") || r.StartsWith("substituted:")) hotLoaded.Add(host);
-				for (int f = 0; f < 10; f++) yield return null;
-			}
-
-			// 2. everything the file mentions
-			string text = null;
-			try { text = FileManagerSecure.FileExists(reference, false) ? FileManagerSecure.ReadAllText(reference) : null; } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: cannot read '" + reference + "': " + e.Message); }
-			foreach (string u in Template.RequiredPackages(text, 800)) if (!wanted.Contains(u)) wanted.Add(u);
-
-			int n = 0;
-			foreach (string uid in wanted)
-			{
-				if (Registered(uid) || hotLoaded.Contains(uid)) { known++; continue; }
+				string uid = packages[i]["uid"].Value, path = packages[i]["path"].Value;
+				if (uid.Length == 0) continue;
+				if (Registered(uid)) { known++; continue; }
 				if (ensure == null) { missing.Add(uid); continue; }
-				string r = Ask(ensure, uid);
-				if (r == "have" || r.StartsWith("have:")) known++;
+				string r = Ask(ensure, uid, path);
+				if (r == "have") known++;
 				else if (r.StartsWith("loaded:")) hotLoaded.Add(uid);
-				else if (r.StartsWith("substituted:")) { hotLoaded.Add(uid); subst.Add(uid + " -> " + r.Substring(12)); }
 				else missing.Add(uid + (r.StartsWith("failed:") ? " [" + r.Substring(7) + "]" : ""));
-				if ((++n % 6) == 0) yield return null;   // a few per frame: registering is quick, a hundred at once would still hitch
+				if (hotLoaded.Count > 0 && i == 0) for (int f = 0; f < 10; f++) yield return null;   // the file's own package first: let VaM index it
+				else if ((i % 6) == 5) yield return null;   // a few per frame
 			}
 			if (hotLoaded.Count > 0) for (int f = 0; f < 20; f++) yield return null;
 
-			hotSummary = wanted.Count == 0 ? "" : "requirements: " + wanted.Count + " package(s), " + known + " already available, " + hotLoaded.Count + " hot-loaded"
-				+ (subst.Count > 0 ? " (newer version used: " + string.Join(", ", subst.GetRange(0, Math.Min(3, subst.Count)).ToArray()) + ")" : "")
-				+ (missing.Count > 0 ? ", " + missing.Count + " NOT found (" + string.Join(", ", missing.GetRange(0, Math.Min(4, missing.Count)).ToArray()) + (missing.Count > 4 ? ", ..." : "") + (ensure == null ? "; ZeroT.PackageHotLoader.dll is not installed" : "") + ")" : "");
+			hotSummary = total == 0 ? "" : "requirements (from Qvaro): " + total + " package(s) VaM lacked, " + known + " already available, " + hotLoaded.Count + " hot-loaded"
+				+ (missing.Count > 0 ? ", " + missing.Count + " NOT loaded (" + string.Join(", ", missing.GetRange(0, Math.Min(4, missing.Count)).ToArray()) + (missing.Count > 4 ? ", ..." : "") + (ensure == null ? "; ZeroT.PackageHotLoader.dll is not installed" : "") + ")" : "");
 			if (hotSummary.Length > 0) Logger.LogInfo("Qvaro Appearance Bridge: " + hotSummary);
 		}
 
-		private string Ask(System.Reflection.MethodInfo ensure, string uid)
+		private string Ask(System.Reflection.MethodInfo ensure, string uid, string path)
 		{
-			try { return (string)ensure.Invoke(null, new object[] { uid }) ?? "missing"; }
+			try { return (string)ensure.Invoke(null, new object[] { uid, path }) ?? "missing"; }
 			catch (Exception e) { return "failed:" + (e.InnerException ?? e).Message; }
 		}
 
@@ -359,7 +344,7 @@ namespace ZeroT.QvaroAppearanceBridge
 			{
 				hotSummary = "";
 				Status(job, "running", "Making the packages '" + title + "' needs available...");
-				IEnumerator hot = HotLoad(reference);
+				IEnumerator hot = HotLoad(req["packages"]);
 				while (true)
 				{
 					bool more;
