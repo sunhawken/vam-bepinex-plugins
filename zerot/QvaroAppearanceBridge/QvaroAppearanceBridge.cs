@@ -24,7 +24,7 @@ namespace ZeroT.QvaroAppearanceBridge
 	public sealed class QvaroAppearanceBridgePlugin : BaseUnityPlugin
 	{
 		private ConfigEntry<bool> cfgActive, cfgVerbose;
-		private ConfigEntry<float> cfgPoll, cfgTimeout;
+		private ConfigEntry<float> cfgPoll, cfgTimeout, cfgMaxAge;
 		private ConfigEntry<string> cfgFile, cfgGrid, cfgButton;
 
 		private string vamRoot, queueDir;
@@ -41,6 +41,7 @@ namespace ZeroT.QvaroAppearanceBridge
 			cfgVerbose = Config.Bind<bool>("General", "Verbose", false, "Log every step to the BepInEx log.");
 			cfgPoll = Config.Bind<float>("General", "PollSeconds", 0.4f, "How often the request folder is looked at.");
 			cfgTimeout = Config.Bind<float>("General", "StepTimeoutSeconds", 20f, "How long to wait for a plugin to start before giving up.");
+			cfgMaxAge = Config.Bind<float>("General", "MaxRequestAgeSeconds", 120f, "A request file older than this (Qvaro sent it while VaM was not running) is dropped instead of applied.");
 			cfgFile = Config.Bind<string>("Template", "File", "Saves/PluginData/JayJayWon/UIAssist/default.1.uiap", "The UIAssist file (relative to the VaM folder) whose grid is the template.");
 			cfgGrid = Config.Bind<string>("Template", "Grid", "Zaje", "Grid label inside that file.");
 			cfgButton = Config.Bind<string>("Template", "Button", "auto", "Which button of the grid is the template: auto (the first plain appearance button), #N (the Nth button, 1-based) or the button's thumbnail / label text (e.g. Goth Mom).");
@@ -72,7 +73,14 @@ namespace ZeroT.QvaroAppearanceBridge
 				JSONNode req;
 				try { req = JSON.Parse(text); } catch { req = null; }
 				if (req == null) { if ((DateTime.UtcNow - File.GetLastWriteTimeUtc(file)).TotalSeconds > 5) TryDelete(file); return; }
+				double age = (DateTime.UtcNow - File.GetLastWriteTimeUtc(file)).TotalSeconds;
 				TryDelete(file);
+				if (age > cfgMaxAge.Value)
+				{
+					string oldJob = req["job"].Value; foreach (char ch in Path.GetInvalidFileNameChars()) oldJob = oldJob.Replace(ch, '_');
+					if (oldJob.Length > 0) Status(oldJob, "error", "the request was older than " + cfgMaxAge.Value + " s (VaM was not running), so it was dropped");
+					return;
+				}
 				busy = true;
 				StartCoroutine(Run(req));
 			}

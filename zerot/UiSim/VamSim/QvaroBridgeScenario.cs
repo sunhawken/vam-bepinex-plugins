@@ -227,6 +227,14 @@ public static class QvaroBridgeScenario
 		state = StateOf(st, out msg);
 		h.Check(state == "done" && FakeAppearanceLoader.Calls.Count == 1 && FakeAppearanceLoader.Calls[0].Contains("clear=False"), "an edit of the Zaje grid in UIAssist changes what the next send does (" + string.Join(" ; ", FakeAppearanceLoader.Calls.ToArray()) + ")");
 
+		// ---- a request that sat there while VaM was not running is dropped, not applied
+		FakeAppearanceLoader.Calls.Clear();
+		st = Request(game, "j14", "scene", "Saves/scene/Z/Goth Mom.json");
+		File.SetLastWriteTimeUtc(Path.Combine(game, "Qvaro_Data", "applyvam_queue", "j14.json"), DateTime.UtcNow.AddMinutes(-10));
+		h.Step(2f);
+		state = StateOf(st, out msg);
+		h.Check(state == "error" && msg.Contains("older than") && FakeAppearanceLoader.Calls.Count == 0, "a 10-minute-old request is dropped with a reason (" + msg + ")");
+
 		// ---- switched off: requests are left alone
 		h.Set("General", "Active", "false");
 		st = Request(game, "j13", "scene", "Saves/scene/Z/Goth Mom.json"); h.Step(2f);
