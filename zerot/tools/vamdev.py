@@ -54,6 +54,7 @@ P = {
     'autoflutterhip': ('AutoFlutterHipStandalone/ZeroT.AutoFlutterHipStandalone.csproj', 'ZeroT.AutoFlutterHipStandalone.dll', None),
     'clothingbackface': ('ClothingBackfaceStandalone/ZeroT.ClothingBackfaceStandalone.csproj', 'ZeroT.ClothingBackfaceStandalone.dll', None),
     'clothingkitbutton': ('ClothingKitButton/ZeroT.ClothingKitButton.csproj', 'ZeroT.ClothingKitButton.dll', None),
+    'qvaroappearancebridge': ('QvaroAppearanceBridge/ZeroT.QvaroAppearanceBridge.csproj', 'ZeroT.QvaroAppearanceBridge.dll', None),
     'stockingpresetkeeper': ('StockingPresetKeeper/ZeroT.StockingPresetKeeper.csproj', 'ZeroT.StockingPresetKeeper.dll', None),
     'forcepersoncache': ('ForcePersonCacheStandalone/ZeroT.ForcePersonCacheStandalone.csproj', 'ZeroT.ForcePersonCacheStandalone.dll', None),
     'uxplushelper': ('UXPlusHelper/ZeroT.UXPlusHelper.csproj', 'ZeroT.UXPlusHelper.dll', None),
@@ -72,7 +73,7 @@ P = {
     'browserassist': ('BrowserAssistStandalone/ZeroT.BrowserAssistStandalone.csproj', 'ZeroT.BrowserAssistStandalone.dll', None),
 }
 # plugins whose logic scenario exists in VamSim/Scenarios.cs (others get the generic smoke run only if they are headless)
-HEADLESS = {'orifice', 'browserassist', 'givemefps', 'musicvfx', 'colliderfit', 'forcerodsync', 'errorsilencer', 'hudclickshield', 'huddock', 'orgasmsuite', 'shakeit', 'autoflutterhip', 'forcepersoncache', 'clothingbackface', 'zajeshufflehelper', 'appearanceloaderhelper', 'controllersappearance', 'uxplushelper', 'personguard', 'microphysics', 'bodyweight', 'extraautogenitals', 'decalmakerhelper', 'bodylanguagehelper', 'uiassisthelper'}
+HEADLESS = {'orifice', 'browserassist', 'givemefps', 'musicvfx', 'colliderfit', 'forcerodsync', 'errorsilencer', 'hudclickshield', 'huddock', 'orgasmsuite', 'shakeit', 'autoflutterhip', 'forcepersoncache', 'clothingbackface', 'zajeshufflehelper', 'appearanceloaderhelper', 'controllersappearance', 'uxplushelper', 'personguard', 'microphysics', 'bodyweight', 'extraautogenitals', 'decalmakerhelper', 'bodylanguagehelper', 'uiassisthelper', 'qvaroappearancebridge'}
 HELPERS = {'forcerodsync', 'decalmakerhelper', 'bodylanguagehelper', 'uiassisthelper', 'uxplushelper', 'appearanceloaderhelper', 'zajeshufflehelper'}   # Harmony helpers: need the script assemblies from `simtargets`
 UI_PLUGINS = {'browserassist', 'musicvfx', 'colliderfit', 'givemefps', 'sceneperformance', 'deeper', 'movecontrols', 'smartwardrobe', 'xrayslap', 'counterthrust', 'iamjoi', 'orifice',
               'fluidbridge', 'anus', 'penetrationcounter', 'ppa', 'slaps', 'vpbrandomlook', 'orgasmsuite', 'huddock'}
