@@ -54,6 +54,7 @@ P = {
     'autoflutterhip': ('AutoFlutterHipStandalone/ZeroT.AutoFlutterHipStandalone.csproj', 'ZeroT.AutoFlutterHipStandalone.dll', None),
     'clothingbackface': ('ClothingBackfaceStandalone/ZeroT.ClothingBackfaceStandalone.csproj', 'ZeroT.ClothingBackfaceStandalone.dll', None),
     'clothingkitbutton': ('ClothingKitButton/ZeroT.ClothingKitButton.csproj', 'ZeroT.ClothingKitButton.dll', None),
+    'packagehotloader': ('PackageHotLoader/ZeroT.PackageHotLoader.csproj', 'ZeroT.PackageHotLoader.dll', None),
     'qvaroappearancebridge': ('QvaroAppearanceBridge/ZeroT.QvaroAppearanceBridge.csproj', 'ZeroT.QvaroAppearanceBridge.dll', None),
     'stockingpresetkeeper': ('StockingPresetKeeper/ZeroT.StockingPresetKeeper.csproj', 'ZeroT.StockingPresetKeeper.dll', None),
     'forcepersoncache': ('ForcePersonCacheStandalone/ZeroT.ForcePersonCacheStandalone.csproj', 'ZeroT.ForcePersonCacheStandalone.dll', None),

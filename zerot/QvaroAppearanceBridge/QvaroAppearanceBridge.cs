@@ -228,40 +228,28 @@ namespace ZeroT.QvaroAppearanceBridge
 		}
 
 		// ------------------------------------------------------------------ requirements: hot-load the packages the file needs
+		// The registering itself is done by the standalone ZeroT.PackageHotLoader plugin (no VPB involved); this only asks it, package by package.
 		private string hotSummary = "";
-		private static Type vpbLoader;
-		private static bool vpbLooked;
+		private static System.Reflection.MethodInfo ensureMethod;
+		private static bool ensureLooked;
 
-		// VPB (the gallery plugin) knows how to register a package that is switched off (.DISABLED / outside the scan) in the RUNNING VaM
-		private static Type VpbLoader()
+		private static System.Reflection.MethodInfo EnsureMethod()
 		{
-			if (vpbLooked) return vpbLoader;
-			vpbLooked = true;
+			if (ensureLooked && ensureMethod != null) return ensureMethod;
+			ensureLooked = true;
 			try
 			{
 				foreach (System.Reflection.Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
 				{
 					Type t = null;
-					try { t = asm.GetType("VPB.VamOnDemandLoader", false); } catch { }
-					if (t != null) { vpbLoader = t; break; }
+					try { t = asm.GetType("ZeroT.PackageHotLoader.PackageHotLoaderPlugin", false); } catch { }
+					if (t == null) continue;
+					ensureMethod = t.GetMethod("Ensure", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static, null, new Type[] { typeof(string) }, null);
+					if (ensureMethod != null) break;
 				}
 			}
 			catch { }
-			return vpbLoader;
-		}
-
-		private static object CallVpb(string method, params object[] args)
-		{
-			Type t = VpbLoader();
-			if (t == null) return null;
-			System.Reflection.MethodInfo m = null;
-			foreach (System.Reflection.MethodInfo c in t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static))
-				if (c.Name == method && c.GetParameters().Length >= args.Length) { m = c; break; }
-			if (m == null) return null;
-			System.Reflection.ParameterInfo[] ps = m.GetParameters();
-			object[] full = new object[ps.Length];
-			for (int i = 0; i < ps.Length; i++) full[i] = i < args.Length ? args[i] : (ps[i].DefaultValue is DBNull || ps[i].DefaultValue == null ? (ps[i].ParameterType.IsValueType ? Activator.CreateInstance(ps[i].ParameterType) : null) : ps[i].DefaultValue);
-			return m.Invoke(null, full);
+			return ensureMethod;
 		}
 
 		// does the running VaM have this package? ("Pkg.12" exactly, "Pkg.latest" / "Pkg.min3" any enabled one)
@@ -294,15 +282,16 @@ namespace ZeroT.QvaroAppearanceBridge
 			List<string> wanted = new List<string>();
 			string host = Template.HostUid(reference);
 			if (host.Length > 0) wanted.Add(host);
-			List<string> hotLoaded = new List<string>(), missing = new List<string>();
+			List<string> hotLoaded = new List<string>(), missing = new List<string>(), subst = new List<string>();
 			int known = 0;
+			System.Reflection.MethodInfo ensure = EnsureMethod();
 
 			// 1. the file's own package first: its text can only be read once VaM has it
-			if (host.Length > 0 && !Registered(host))
+			if (host.Length > 0 && !Registered(host) && ensure != null)
 			{
-				try { if (CallVpb("TryRegisterPackageOnDemand", host, false) != null) hotLoaded.Add(host); } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: " + host + ": " + (e.InnerException ?? e).Message); }
-				FlushVpb();
-				for (int f = 0; f < 20; f++) yield return null;
+				string r = Ask(ensure, host);
+				if (r.StartsWith("loaded:") || r.StartsWith("substituted:")) hotLoaded.Add(host);
+				for (int f = 0; f < 10; f++) yield return null;
 			}
 
 			// 2. everything the file mentions
@@ -310,34 +299,30 @@ namespace ZeroT.QvaroAppearanceBridge
 			try { text = FileManagerSecure.FileExists(reference, false) ? FileManagerSecure.ReadAllText(reference) : null; } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: cannot read '" + reference + "': " + e.Message); }
 			foreach (string u in Template.RequiredPackages(text, 800)) if (!wanted.Contains(u)) wanted.Add(u);
 
-			bool registeredAny = false;
+			int n = 0;
 			foreach (string uid in wanted)
 			{
-				if (Registered(uid)) { known++; continue; }
-				if (hotLoaded.Contains(uid)) continue;
-				bool ok = false;
-				try { ok = CallVpb("TryRegisterPackageOnDemand", uid, false) != null; } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: " + uid + ": " + (e.InnerException ?? e).Message); }
-				if (ok) { hotLoaded.Add(uid); registeredAny = true; } else missing.Add(uid);
+				if (Registered(uid) || hotLoaded.Contains(uid)) { known++; continue; }
+				if (ensure == null) { missing.Add(uid); continue; }
+				string r = Ask(ensure, uid);
+				if (r == "have" || r.StartsWith("have:")) known++;
+				else if (r.StartsWith("loaded:")) hotLoaded.Add(uid);
+				else if (r.StartsWith("substituted:")) { hotLoaded.Add(uid); subst.Add(uid + " -> " + r.Substring(12)); }
+				else missing.Add(uid + (r.StartsWith("failed:") ? " [" + r.Substring(7) + "]" : ""));
+				if ((++n % 6) == 0) yield return null;   // a few per frame: registering is quick, a hundred at once would still hitch
 			}
-			if (registeredAny) { FlushVpb(); for (int f = 0; f < 30; f++) yield return null; }
+			if (hotLoaded.Count > 0) for (int f = 0; f < 20; f++) yield return null;
 
-			// 3. whatever VaM still does not have (give it a moment: the registration refresh is asynchronous)
-			for (int round = 0; round < 6 && missing.Count > 0; round++)
-			{
-				missing.RemoveAll(u => Registered(u));
-				if (missing.Count > 0) for (int f = 0; f < 20; f++) yield return null;
-			}
-			missing.RemoveAll(u => Registered(u));
-			int stillOff = 0; foreach (string u in missing) if (!Registered(u)) stillOff++;
 			hotSummary = wanted.Count == 0 ? "" : "requirements: " + wanted.Count + " package(s), " + known + " already available, " + hotLoaded.Count + " hot-loaded"
-				+ (missing.Count > 0 ? ", " + missing.Count + " NOT found (" + string.Join(", ", missing.GetRange(0, Math.Min(4, missing.Count)).ToArray()) + (missing.Count > 4 ? ", ..." : "") + (VpbLoader() == null ? "; VPB is not loaded, so switched-off packages cannot be enabled from here" : "") + ")" : "");
+				+ (subst.Count > 0 ? " (newer version used: " + string.Join(", ", subst.GetRange(0, Math.Min(3, subst.Count)).ToArray()) + ")" : "")
+				+ (missing.Count > 0 ? ", " + missing.Count + " NOT found (" + string.Join(", ", missing.GetRange(0, Math.Min(4, missing.Count)).ToArray()) + (missing.Count > 4 ? ", ..." : "") + (ensure == null ? "; ZeroT.PackageHotLoader.dll is not installed" : "") + ")" : "");
 			if (hotSummary.Length > 0) Logger.LogInfo("Qvaro Appearance Bridge: " + hotSummary);
 		}
 
-		private static void FlushVpb()
+		private string Ask(System.Reflection.MethodInfo ensure, string uid)
 		{
-			try { CallVpb("FlushPendingRegistrationsNow", 4096); } catch { }
-			try { CallVpb("ForceRunPendingCoalescedVamRefresh", "qvaro_send_requirements"); } catch { }
+			try { return (string)ensure.Invoke(null, new object[] { uid }) ?? "missing"; }
+			catch (Exception e) { return "failed:" + (e.InnerException ?? e).Message; }
 		}
 
 		// ------------------------------------------------------------------ one request

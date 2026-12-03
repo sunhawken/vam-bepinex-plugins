@@ -5,6 +5,23 @@ using System.Linq;
 using SimpleJSON;
 using UnityEngine;
 
+// stand-in for the standalone ZeroT.PackageHotLoader (the bridge finds it by type name and calls Ensure)
+namespace ZeroT.PackageHotLoader
+{
+	public static class PackageHotLoaderPlugin
+	{
+		public static readonly HashSet<string> Off = new HashSet<string>();
+		public static readonly List<string> Loaded = new List<string>();
+		public static string Ensure(string uid)
+		{
+			if (uid == "Newer.Pkg.5") { Loaded.Add(uid); return "substituted:Newer.Pkg.9"; }
+			if (uid == "Broken.Pkg.1") return "failed:VaM did not take it";
+			if (!Off.Contains(uid)) return "missing";
+			Loaded.Add(uid); return "loaded:" + uid;
+		}
+	}
+}
+
 // stand-ins for the two scripts the Zaje template touches: ky1001.AppearanceLoader (the switches and load actions the template uses) and a plugin it unloads
 public sealed class FakeAppearanceLoader : MVRScript
 {
@@ -228,24 +245,23 @@ public static class QvaroBridgeScenario
 		h.Check(state == "done" && FakeAppearanceLoader.Calls.Count == 1 && FakeAppearanceLoader.Calls[0].Contains("clear=False"), "an edit of the Zaje grid in UIAssist changes what the next send does (" + string.Join(" ; ", FakeAppearanceLoader.Calls.ToArray()) + ")");
 
 		// ---- requirements: the packages the file mentions are made available (switched-off ones through VPB) before the template runs
-		VPB.VamOnDemandLoader.Disabled.Add("Foo.Disabled.1"); VPB.VamOnDemandLoader.Disabled.Add("Host.Pkg.1");
-		string needsJson = "{ \"atoms\": [ { \"id\": \"Person\", \"hair\": \"Foo.Disabled.1:/Custom/Hair/a.vam\", \"cloth\": \"Bar.Missing.2:/Custom/x.vam\", \"self\": \"SELF:/Custom/y\", \"again\": \"Foo.Disabled.1:/Custom/b.vam\", \"plugin\": \"Some.Plugin.latest:/Custom/Scripts/p.cs\" } ] }";
+		ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Off.Add("Foo.Disabled.1"); ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Off.Add("Host.Pkg.1");
+		string needsJson = "{ \"atoms\": [ { \"id\": \"Person\", \"hair\": \"Foo.Disabled.1:/Custom/Hair/a.vam\", \"cloth\": \"Bar.Missing.2:/Custom/x.vam\", \"self\": \"SELF:/Custom/y\", \"again\": \"Foo.Disabled.1:/Custom/b.vam\", \"plugin\": \"Some.Plugin.latest:/Custom/Scripts/p.cs\", \"n\": \"Newer.Pkg.5:/x\", \"b\": \"Broken.Pkg.1:/x\" } ] }";
 		MVR.FileManagementSecure.FileManagerSecure.SimAddText("Host.Pkg.1:/Saves/scene/needs.json", needsJson);
 		FakeAppearanceLoader.Calls.Clear();
 		st = Request(game, "j15", "scene", "Host.Pkg.1:/Saves/scene/needs.json"); h.Step(6f);
 		state = StateOf(st, out msg);
 		h.Check(state == "done" && FakeAppearanceLoader.Calls.Count == 1, "a scene from a switched-off package still gets applied (" + state + ": " + msg + ")");
-		h.Check(VPB.VamOnDemandLoader.Registered.Contains("Host.Pkg.1") && VPB.VamOnDemandLoader.Registered.Contains("Foo.Disabled.1"), "its own package and the switched-off package it mentions were registered through VPB (" + string.Join(", ", VPB.VamOnDemandLoader.Registered.ToArray()) + ")");
-		h.Check(VPB.VamOnDemandLoader.Registered.Count == 2, "...each once (the repeated mention and SELF are not asked for again)");
-		h.Check(VPB.VamOnDemandLoader.Flushes >= 1 && VPB.VamOnDemandLoader.Refreshes >= 1, "VPB's pending registrations were flushed and VaM's refresh run");
-		h.Check(msg.Contains("requirements: 4 package(s)") && msg.Contains("2 hot-loaded") && msg.Contains("NOT found (Bar.Missing.2") , "the result names what was loaded and what was not found (" + msg + ")");
-		VPB.VamOnDemandLoader.Registered.Clear();
+		h.Check(ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Contains("Host.Pkg.1") && ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Contains("Foo.Disabled.1"), "its own package and the switched-off package it mentions were loaded by the standalone hot loader (" + string.Join(", ", ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.ToArray()) + ")");
+		h.Check(ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Count == 3, "...each once (the repeated mention and SELF are not asked for again; the version that stood in counts as loaded)");
+		h.Check(msg.Contains("requirements: 6 package(s)") && msg.Contains("3 hot-loaded") && msg.Contains("newer version used: Newer.Pkg.5 -> Newer.Pkg.9") && msg.Contains("3 NOT found") && msg.Contains("Bar.Missing.2") && msg.Contains("Broken.Pkg.1 [VaM did not take it]"), "the result names what was loaded, what stood in, and what was not found and why (" + msg + ")");
+		ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Clear();
 		h.Set("Requirements", "HotLoad", "false");
 		st = Request(game, "j16", "scene", "Saves/scene/Z/Goth Mom.json"); h.Step(4f);
 		state = StateOf(st, out msg);
-		h.Check(state == "done" && !msg.Contains("requirements") && VPB.VamOnDemandLoader.Registered.Count == 0, "Requirements.HotLoad off: nothing is registered or reported (" + msg + ")");
+		h.Check(state == "done" && !msg.Contains("requirements") && ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Count == 0, "Requirements.HotLoad off: nothing is registered or reported (" + msg + ")");
 		h.Set("Requirements", "HotLoad", "true");
-		VPB.VamOnDemandLoader.Disabled.Clear();
+		ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Off.Clear();
 
 		// ---- a request that sat there while VaM was not running is dropped, not applied
 		FakeAppearanceLoader.Calls.Clear();
