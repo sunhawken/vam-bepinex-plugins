@@ -23,7 +23,7 @@ namespace ZeroT.QvaroAppearanceBridge
 	[BepInPlugin("com.zerot.qvaroappearancebridge", "Qvaro Appearance Bridge", "1.0.0")]
 	public sealed class QvaroAppearanceBridgePlugin : BaseUnityPlugin
 	{
-		private ConfigEntry<bool> cfgActive, cfgVerbose;
+		private ConfigEntry<bool> cfgActive, cfgVerbose, cfgHotLoad;
 		private ConfigEntry<float> cfgPoll, cfgTimeout, cfgMaxAge;
 		private ConfigEntry<string> cfgFile, cfgGrid, cfgButton;
 
@@ -39,6 +39,7 @@ namespace ZeroT.QvaroAppearanceBridge
 		{
 			cfgActive = Config.Bind<bool>("General", "Active", true, "Listen for Qvaro's 'send to VaM' requests.");
 			cfgVerbose = Config.Bind<bool>("General", "Verbose", false, "Log every step to the BepInEx log.");
+			cfgHotLoad = Config.Bind<bool>("Requirements", "HotLoad", true, "Before applying, make the packages the file needs (and its own package) available to the running VaM, also those that are switched off (needs VPB for the switched-off ones).");
 			cfgPoll = Config.Bind<float>("General", "PollSeconds", 0.4f, "How often the request folder is looked at.");
 			cfgTimeout = Config.Bind<float>("General", "StepTimeoutSeconds", 20f, "How long to wait for a plugin to start before giving up.");
 			cfgMaxAge = Config.Bind<float>("General", "MaxRequestAgeSeconds", 120f, "A request file older than this (Qvaro sent it while VaM was not running) is dropped instead of applied.");
@@ -226,6 +227,119 @@ namespace ZeroT.QvaroAppearanceBridge
 			return null;
 		}
 
+		// ------------------------------------------------------------------ requirements: hot-load the packages the file needs
+		private string hotSummary = "";
+		private static Type vpbLoader;
+		private static bool vpbLooked;
+
+		// VPB (the gallery plugin) knows how to register a package that is switched off (.DISABLED / outside the scan) in the RUNNING VaM
+		private static Type VpbLoader()
+		{
+			if (vpbLooked) return vpbLoader;
+			vpbLooked = true;
+			try
+			{
+				foreach (System.Reflection.Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+				{
+					Type t = null;
+					try { t = asm.GetType("VPB.VamOnDemandLoader", false); } catch { }
+					if (t != null) { vpbLoader = t; break; }
+				}
+			}
+			catch { }
+			return vpbLoader;
+		}
+
+		private static object CallVpb(string method, params object[] args)
+		{
+			Type t = VpbLoader();
+			if (t == null) return null;
+			System.Reflection.MethodInfo m = null;
+			foreach (System.Reflection.MethodInfo c in t.GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static))
+				if (c.Name == method && c.GetParameters().Length >= args.Length) { m = c; break; }
+			if (m == null) return null;
+			System.Reflection.ParameterInfo[] ps = m.GetParameters();
+			object[] full = new object[ps.Length];
+			for (int i = 0; i < ps.Length; i++) full[i] = i < args.Length ? args[i] : (ps[i].DefaultValue is DBNull || ps[i].DefaultValue == null ? (ps[i].ParameterType.IsValueType ? Activator.CreateInstance(ps[i].ParameterType) : null) : ps[i].DefaultValue);
+			return m.Invoke(null, full);
+		}
+
+		// does the running VaM have this package? ("Pkg.12" exactly, "Pkg.latest" / "Pkg.min3" any enabled one)
+		private static bool Registered(string uid)
+		{
+			try
+			{
+				string group, version;
+				if (!Template.SplitUid(uid, out group, out version)) return false;
+				int v;
+				if (int.TryParse(version, out v)) return PackageKnown(uid);
+				return GroupHasEnabled(group);
+			}
+			catch { return false; }
+		}
+
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static bool PackageKnown(string uid) { return FileManager.GetPackage(uid) != null; }
+
+		// (a method of its own: the simulator's VaM stand-in has no package-group type, and a type that cannot load must only fail THIS call)
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static bool GroupHasEnabled(string group)
+		{
+			VarPackageGroup g = FileManager.GetPackageGroup(group);
+			return g != null && g.NewestEnabledPackage != null;
+		}
+
+		private IEnumerator HotLoad(string reference)
+		{
+			List<string> wanted = new List<string>();
+			string host = Template.HostUid(reference);
+			if (host.Length > 0) wanted.Add(host);
+			List<string> hotLoaded = new List<string>(), missing = new List<string>();
+			int known = 0;
+
+			// 1. the file's own package first: its text can only be read once VaM has it
+			if (host.Length > 0 && !Registered(host))
+			{
+				try { if (CallVpb("TryRegisterPackageOnDemand", host, false) != null) hotLoaded.Add(host); } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: " + host + ": " + (e.InnerException ?? e).Message); }
+				FlushVpb();
+				for (int f = 0; f < 20; f++) yield return null;
+			}
+
+			// 2. everything the file mentions
+			string text = null;
+			try { text = FileManagerSecure.FileExists(reference, false) ? FileManagerSecure.ReadAllText(reference) : null; } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: cannot read '" + reference + "': " + e.Message); }
+			foreach (string u in Template.RequiredPackages(text, 800)) if (!wanted.Contains(u)) wanted.Add(u);
+
+			bool registeredAny = false;
+			foreach (string uid in wanted)
+			{
+				if (Registered(uid)) { known++; continue; }
+				if (hotLoaded.Contains(uid)) continue;
+				bool ok = false;
+				try { ok = CallVpb("TryRegisterPackageOnDemand", uid, false) != null; } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: " + uid + ": " + (e.InnerException ?? e).Message); }
+				if (ok) { hotLoaded.Add(uid); registeredAny = true; } else missing.Add(uid);
+			}
+			if (registeredAny) { FlushVpb(); for (int f = 0; f < 30; f++) yield return null; }
+
+			// 3. whatever VaM still does not have (give it a moment: the registration refresh is asynchronous)
+			for (int round = 0; round < 6 && missing.Count > 0; round++)
+			{
+				missing.RemoveAll(u => Registered(u));
+				if (missing.Count > 0) for (int f = 0; f < 20; f++) yield return null;
+			}
+			missing.RemoveAll(u => Registered(u));
+			int stillOff = 0; foreach (string u in missing) if (!Registered(u)) stillOff++;
+			hotSummary = wanted.Count == 0 ? "" : "requirements: " + wanted.Count + " package(s), " + known + " already available, " + hotLoaded.Count + " hot-loaded"
+				+ (missing.Count > 0 ? ", " + missing.Count + " NOT found (" + string.Join(", ", missing.GetRange(0, Math.Min(4, missing.Count)).ToArray()) + (missing.Count > 4 ? ", ..." : "") + (VpbLoader() == null ? "; VPB is not loaded, so switched-off packages cannot be enabled from here" : "") + ")" : "");
+			if (hotSummary.Length > 0) Logger.LogInfo("Qvaro Appearance Bridge: " + hotSummary);
+		}
+
+		private static void FlushVpb()
+		{
+			try { CallVpb("FlushPendingRegistrationsNow", 4096); } catch { }
+			try { CallVpb("ForceRunPendingCoalescedVamRefresh", "qvaro_send_requirements"); } catch { }
+		}
+
 		// ------------------------------------------------------------------ one request
 		private void Status(string job, string state, string message)
 		{
@@ -252,7 +366,28 @@ namespace ZeroT.QvaroAppearanceBridge
 				if (!Template.SaneReference(reference)) fail = "not a VaM file reference: '" + reference + "'";
 				if (fail == null) { kind = Template.KindOf(reference, req["kind"].Value); if (kind.Length == 0) fail = "unknown kind of file: '" + reference + "'"; }
 				if (fail == null) fail = LoadTemplate();
-				if (fail == null && !FileManagerSecure.FileExists(reference, false)) fail = "VaM cannot see '" + reference + "' (is the package enabled? did VaM finish scanning it?)";
+			}
+			catch (Exception e) { fail = e.Message; Logger.LogWarning(e.ToString()); }
+
+			string needs = "";
+			if (fail == null && cfgHotLoad.Value)
+			{
+				hotSummary = "";
+				Status(job, "running", "Making the packages '" + title + "' needs available...");
+				IEnumerator hot = HotLoad(reference);
+				while (true)
+				{
+					bool more;
+					try { more = hot.MoveNext(); } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: requirements: " + e); break; }
+					if (!more) break;
+					yield return hot.Current;
+				}
+				needs = hotSummary;
+			}
+
+			try
+			{
+				if (fail == null && !FileManagerSecure.FileExists(reference, false)) fail = "VaM cannot see '" + reference + "' (is the package enabled? did VaM finish scanning it?)" + (needs.Length > 0 ? " " + needs : "");
 				if (fail == null)
 				{
 					string why;
@@ -288,7 +423,7 @@ namespace ZeroT.QvaroAppearanceBridge
 			}
 
 			if (fail != null) Status(job, "error", fail);
-			else Status(job, "done", "'" + title + "' sent to " + atom.uid + " (AppearanceLoader is loading it now)");
+			else Status(job, "done", "'" + title + "' sent to " + atom.uid + " (AppearanceLoader is loading it now)" + (needs.Length > 0 ? "; " + needs : ""));
 			busy = false;
 		}
 

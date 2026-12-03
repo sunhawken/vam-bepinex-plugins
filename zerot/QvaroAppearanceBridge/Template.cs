@@ -224,6 +224,40 @@ namespace ZeroT.QvaroAppearanceBridge
 			return m.Success ? m.Groups["g"].Value : "";
 		}
 
+		// the packages a scene / appearance file needs: every "Author.Package.N:/..." (also .latest and .minN) it mentions, in order of first appearance
+		private static readonly Regex PackageRef = new Regex("\"(?<u>[^\"\\\\/:\\r\\n]{1,120}?\\.(?:\\d+|latest|min\\d+)):/", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+		public static List<string> RequiredPackages(string text, int max)
+		{
+			List<string> r = new List<string>();
+			if (string.IsNullOrEmpty(text)) return r;
+			HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+			for (Match m = PackageRef.Match(text); m.Success && r.Count < max; m = m.NextMatch())
+			{
+				string u = m.Groups["u"].Value.Trim();
+				if (u.Length == 0 || u.Equals("SELF", StringComparison.OrdinalIgnoreCase) || u.IndexOf('.') < 0) continue;
+				if (seen.Add(u)) r.Add(u);
+			}
+			return r;
+		}
+
+		// "Author.Pkg.12" -> group "Author.Pkg", version "12" (or "latest" / "min3")
+		public static bool SplitUid(string uid, out string group, out string version)
+		{
+			group = version = "";
+			int i = (uid ?? "").LastIndexOf('.');
+			if (i <= 0 || i >= uid.Length - 1) return false;
+			group = uid.Substring(0, i); version = uid.Substring(i + 1);
+			return true;
+		}
+
+		// "Author.Pkg.12:/Saves/x.json" -> "Author.Pkg.12", a local path -> ""
+		public static string HostUid(string reference)
+		{
+			int i = (reference ?? "").IndexOf(":/", StringComparison.Ordinal);
+			return i > 0 ? reference.Substring(0, i) : "";
+		}
+
 		// does a plugin slot belong to a step's "pluginType"? (its url, or the script's type name, contains it)
 		public static bool Matches(string pluginType, string url, string scriptTypeName)
 		{

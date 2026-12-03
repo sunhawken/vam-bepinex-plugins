@@ -227,6 +227,26 @@ public static class QvaroBridgeScenario
 		state = StateOf(st, out msg);
 		h.Check(state == "done" && FakeAppearanceLoader.Calls.Count == 1 && FakeAppearanceLoader.Calls[0].Contains("clear=False"), "an edit of the Zaje grid in UIAssist changes what the next send does (" + string.Join(" ; ", FakeAppearanceLoader.Calls.ToArray()) + ")");
 
+		// ---- requirements: the packages the file mentions are made available (switched-off ones through VPB) before the template runs
+		VPB.VamOnDemandLoader.Disabled.Add("Foo.Disabled.1"); VPB.VamOnDemandLoader.Disabled.Add("Host.Pkg.1");
+		string needsJson = "{ \"atoms\": [ { \"id\": \"Person\", \"hair\": \"Foo.Disabled.1:/Custom/Hair/a.vam\", \"cloth\": \"Bar.Missing.2:/Custom/x.vam\", \"self\": \"SELF:/Custom/y\", \"again\": \"Foo.Disabled.1:/Custom/b.vam\", \"plugin\": \"Some.Plugin.latest:/Custom/Scripts/p.cs\" } ] }";
+		MVR.FileManagementSecure.FileManagerSecure.SimAddText("Host.Pkg.1:/Saves/scene/needs.json", needsJson);
+		FakeAppearanceLoader.Calls.Clear();
+		st = Request(game, "j15", "scene", "Host.Pkg.1:/Saves/scene/needs.json"); h.Step(6f);
+		state = StateOf(st, out msg);
+		h.Check(state == "done" && FakeAppearanceLoader.Calls.Count == 1, "a scene from a switched-off package still gets applied (" + state + ": " + msg + ")");
+		h.Check(VPB.VamOnDemandLoader.Registered.Contains("Host.Pkg.1") && VPB.VamOnDemandLoader.Registered.Contains("Foo.Disabled.1"), "its own package and the switched-off package it mentions were registered through VPB (" + string.Join(", ", VPB.VamOnDemandLoader.Registered.ToArray()) + ")");
+		h.Check(VPB.VamOnDemandLoader.Registered.Count == 2, "...each once (the repeated mention and SELF are not asked for again)");
+		h.Check(VPB.VamOnDemandLoader.Flushes >= 1 && VPB.VamOnDemandLoader.Refreshes >= 1, "VPB's pending registrations were flushed and VaM's refresh run");
+		h.Check(msg.Contains("requirements: 4 package(s)") && msg.Contains("2 hot-loaded") && msg.Contains("NOT found (Bar.Missing.2") , "the result names what was loaded and what was not found (" + msg + ")");
+		VPB.VamOnDemandLoader.Registered.Clear();
+		h.Set("Requirements", "HotLoad", "false");
+		st = Request(game, "j16", "scene", "Saves/scene/Z/Goth Mom.json"); h.Step(4f);
+		state = StateOf(st, out msg);
+		h.Check(state == "done" && !msg.Contains("requirements") && VPB.VamOnDemandLoader.Registered.Count == 0, "Requirements.HotLoad off: nothing is registered or reported (" + msg + ")");
+		h.Set("Requirements", "HotLoad", "true");
+		VPB.VamOnDemandLoader.Disabled.Clear();
+
 		// ---- a request that sat there while VaM was not running is dropped, not applied
 		FakeAppearanceLoader.Calls.Clear();
 		st = Request(game, "j14", "scene", "Saves/scene/Z/Goth Mom.json");
