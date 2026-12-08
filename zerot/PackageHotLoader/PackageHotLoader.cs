@@ -46,10 +46,57 @@ namespace ZeroT.PackageHotLoader
 		}
 
 		// ------------------------------------------------------------------ what VaM has
+		// "VaM can really read this package": it is registered, switched on, and is not a placeholder for a .DISABLED archive
+		// (VPB lists those without indexing their files, so a bare GetPackage() != null is not enough: the hair/clothing/morphs inside would still be "missing")
 		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
 		private static bool VaMHas(string uid)
 		{
-			try { return FileManager.GetPackage(uid) != null; } catch { return false; }
+			try
+			{
+				VarPackage p = FileManager.GetPackage(uid);
+				if (p == null || !p.Enabled) return false;
+				return p.Path == null || !p.Path.EndsWith(".DISABLED", StringComparison.OrdinalIgnoreCase);
+			}
+			catch { return false; }
+		}
+
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static VarPackage Stub(string uid)
+		{
+			try { return FileManager.GetPackage(uid); } catch { return null; }
+		}
+
+		// VPB (when installed) has its own on-demand registration: it knows its refresh/whitelist state, so it goes first
+		private static Type vpbLoaderType;
+		private static bool vpbLoaderLooked;
+		public static Type VpbLoader()
+		{
+			if (vpbLoaderLooked) return vpbLoaderType;
+			vpbLoaderLooked = true;
+			try
+			{
+				foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+				{
+					try { vpbLoaderType = asm.GetType("VPB.VamOnDemandLoader", false); } catch { }
+					if (vpbLoaderType != null) break;
+				}
+			}
+			catch { }
+			return vpbLoaderType;
+		}
+
+		private static void VpbRegister(string uid)
+		{
+			Type t = VpbLoader();
+			if (t == null) return;
+			try
+			{
+				MethodInfo reg = t.GetMethod("TryRegisterPackageOnDemand", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null, new Type[] { typeof(string), typeof(bool) }, null);
+				if (reg != null) reg.Invoke(null, new object[] { uid, false });
+				MethodInfo flush = t.GetMethod("FlushPendingRegistrationsNow", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static, null, new Type[] { typeof(int) }, null);
+				if (flush != null) flush.Invoke(null, new object[] { 4096 });
+			}
+			catch { }
 		}
 
 		private static readonly MethodInfo RegisterMethod = FindRegister();
@@ -135,6 +182,8 @@ namespace ZeroT.PackageHotLoader
 		{
 			if (string.IsNullOrEmpty(uid) || string.IsNullOrEmpty(relPath)) return "missing";
 			if (VaMHas(uid)) return "have";
+			VpbRegister(uid);
+			if (VaMHas(uid)) { if (instance != null) instance.Logger.LogInfo("Package Hot Loader: " + uid + " registered through VPB"); return "loaded:" + uid; }
 			string rp = relPath.Replace((char)92, '/').TrimStart('/');
 			if (rp.IndexOf("..", StringComparison.Ordinal) >= 0) return "missing";
 			if (!rp.StartsWith("AddonPackages/", StringComparison.OrdinalIgnoreCase) && !rp.StartsWith("AllPackages/", StringComparison.OrdinalIgnoreCase)) return "missing";
@@ -146,9 +195,12 @@ namespace ZeroT.PackageHotLoader
 			string why;
 			string reg = Registrable(full, uid, disabled, out why);
 			if (reg == null) return "failed:" + why;
+			VarPackage stub = Stub(uid);
+			if (stub != null && !stub.Enabled) return "failed:" + uid + " is switched off by a .var.disabled marker next to it (switch it on in VaM's package manager or in Qvaro)";
 			FieldInfo allow = VpbAllowField();
 			try
 			{
+				if (stub != null) FileManager.UnregisterPackage(stub);   // a placeholder for the .DISABLED archive: VaM refuses a second package with the same uid
 				if (allow != null) allow.SetValue(null, true);
 				RegisterMethod.Invoke(null, new object[] { reg });
 			}

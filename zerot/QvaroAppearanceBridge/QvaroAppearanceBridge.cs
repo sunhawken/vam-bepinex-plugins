@@ -267,7 +267,12 @@ namespace ZeroT.QvaroAppearanceBridge
 		}
 
 		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-		private static bool PackageKnown(string uid) { return FileManager.GetPackage(uid) != null; }
+		private static bool PackageKnown(string uid)
+		{
+			VarPackage p = FileManager.GetPackage(uid);
+			// VPB lists .DISABLED archives as packages whose files are not indexed yet: that is not "available"
+			return p != null && p.Enabled && (p.Path == null || !p.Path.EndsWith(".DISABLED", StringComparison.OrdinalIgnoreCase));
+		}
 
 		// (a method of its own: the simulator's VaM stand-in has no package-group type, and a type that cannot load must only fail THIS call)
 		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
@@ -302,6 +307,81 @@ namespace ZeroT.QvaroAppearanceBridge
 			hotSummary = total == 0 ? "" : "requirements (from Qvaro): " + total + " package(s) VaM lacked, " + known + " already available, " + hotLoaded.Count + " hot-loaded"
 				+ (missing.Count > 0 ? ", " + missing.Count + " NOT loaded (" + string.Join(", ", missing.GetRange(0, Math.Min(4, missing.Count)).ToArray()) + (missing.Count > 4 ? ", ..." : "") + (ensure == null ? "; ZeroT.PackageHotLoader.dll is not installed" : "") + ")" : "");
 			if (hotSummary.Length > 0) Logger.LogInfo("Qvaro Appearance Bridge: " + hotSummary);
+		}
+
+		// ------------------------------------------------------------------ after new packages: make the person see them
+		// RegisterPackage puts a package's files into VaM, but a Person's clothing / hair lists and the morph banks are built earlier and are NOT
+		// told: AppearanceLoader then reports every item of the new package as "Missing Hair/Clothing/Morph". VPB (when installed) has the same
+		// repair for its own on-demand packages; this runs it, plus VaM's own list rebuilds, before the template starts.
+		private const System.Reflection.BindingFlags AnyStatic = System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic;
+
+		private static object VpbCall(string name, Type[] sig, object[] args)
+		{
+			try
+			{
+				Type t = null;
+				foreach (System.Reflection.Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+				{
+					try { t = asm.GetType("VPB.VamOnDemandLoader", false); } catch { }
+					if (t != null) break;
+				}
+				if (t == null) return null;
+				System.Reflection.MethodInfo m = t.GetMethod(name, AnyStatic, null, sig, null);
+				return m == null ? null : m.Invoke(null, args);
+			}
+			catch (Exception e) { return "error:" + (e.InnerException ?? e).Message; }
+		}
+
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static string RebuildPerson(Atom atom)
+		{
+			string did = "";
+			try { DAZClothingItemControl c = atom.GetStorableByID("Clothing") as DAZClothingItemControl; if (c != null) { c.RefreshClothingItems(); did += "clothing-list "; } } catch (Exception e) { did += "clothing-list-failed(" + e.Message + ") "; }
+			try { DAZHairGroupControl h = atom.GetStorableByID("Hair") as DAZHairGroupControl; if (h != null) { h.RefreshHairItems(); did += "hair-list "; } } catch (Exception e) { did += "hair-list-failed(" + e.Message + ") "; }
+			try
+			{
+				DAZCharacterSelector sel = atom.GetStorableByID("geometry") as DAZCharacterSelector;
+				if (sel != null) { sel.RefreshDynamicClothes(); sel.RefreshDynamicHair(); did += "dynamic-clothes+hair "; }
+			}
+			catch (Exception e) { did += "dynamic-failed(" + e.Message + ") "; }
+			return did.Trim();
+		}
+
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static void NativeRefresh() { FileManager.Refresh(); }
+
+		private string refreshSummary = "";
+
+		private IEnumerator RefreshCatalogs(Atom atom, bool newPackages)
+		{
+			string note = "";
+			try
+			{
+				bool vpb = VpbCall("FlushPendingRegistrationsNow", new Type[] { typeof(int) }, new object[] { 4096 }) != null;
+				if (vpb)
+				{
+					// the refresh VPB itself queues after an on-demand registration ("ondemand_register_catalog"): run it now instead of a few seconds later
+					object ran = VpbCall("ForceRunPendingCoalescedVamRefresh", new Type[] { typeof(string) }, new object[] { "qvaro_send" });
+					note += "VPB refresh=" + (ran == null ? "n/a" : ran.ToString()) + " ";
+				}
+				else if (newPackages)
+				{
+					try { NativeRefresh(); note += "FileManager.Refresh "; } catch (Exception e) { note += "FileManager.Refresh-failed(" + e.Message + ") "; }
+				}
+			}
+			catch (Exception e) { note += "refresh-failed(" + e.Message + ") "; }
+			yield return null; yield return null;
+			try { note += RebuildPerson(atom) + " "; } catch (Exception e) { note += "person-failed(" + e.Message + ") "; }
+			yield return null; yield return null;
+			try
+			{
+				object r = VpbCall("EnsurePackageMorphsIngested", new Type[] { typeof(Atom), typeof(string) }, new object[] { atom, "qvaro_send" });
+				if (r != null) note += "morphs=" + r + " ";
+			}
+			catch { }
+			for (int f = 0; f < 30; f++) yield return null;
+			refreshSummary = note.Trim();
+			if (refreshSummary.Length > 0) Logger.LogInfo("Qvaro Appearance Bridge: catalogs rebuilt for " + atom.uid + ": " + refreshSummary);
 		}
 
 		private string Ask(System.Reflection.MethodInfo ensure, string uid, string path)
@@ -368,6 +448,19 @@ namespace ZeroT.QvaroAppearanceBridge
 				if (fail == null) ops = Template.Fill(template, kind, reference);
 			}
 			catch (Exception e) { fail = e.Message; Logger.LogWarning(e.ToString()); }
+
+			if (fail == null && req["packages"] != null && req["packages"].Count > 0)
+			{
+				Status(job, "running", "Telling " + atom.uid + " about the new packages...");
+				IEnumerator rc = RefreshCatalogs(atom, true);
+				while (true)
+				{
+					bool more;
+					try { more = rc.MoveNext(); } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: catalogs: " + e); break; }
+					if (!more) break;
+					yield return rc.Current;
+				}
+			}
 
 			if (fail == null)
 			{
