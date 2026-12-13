@@ -334,6 +334,10 @@ def patch_bl_orgasm(t):
 def patch_fluidbridge(t):
     t = patch(t, 'const string Version = "27";', 'const string Version = "28";', what='version')
     t = patch(t, '// FluidBridge v13', '// FluidBridge v28 (OrgasmSuite build: orgasm hooks for AutoTremble + ZajeShuffle, per-person settings, male emitters)', what='header')
+    # squirt sim default preset: the user's own "Female Damamrau.json.json" (saved from SexyFluids' preset UI)
+    t = patch(t, 'const string SquirtPresetPath = "Saves/PluginData/Foost/SexyFluids/JizzSim/Female Damamrau.json";',
+              'const string SquirtPresetPath = "Saves/PluginData/Foost/SexyFluids/JizzSim/Female Damamrau.json.json";', what='squirt preset path')
+    t = patch(t, '"Cloud 2: both nipples; Female Damamrau: squirt"', '"Cloud 2: both nipples; Female Damamrau.json: squirt"', what='squirt preset status')
     # per-person settings file (the old shared file is still read once for females so tuned values survive)
     t = patch(t, '    const string AutoSavePath = "Custom/Scripts/ZeroT/FluidBridge/FluidBridge_AutoSave.json";\n',
               '    const string LegacySavePath = "Custom/Scripts/ZeroT/FluidBridge/FluidBridge_AutoSave.json";\n'
