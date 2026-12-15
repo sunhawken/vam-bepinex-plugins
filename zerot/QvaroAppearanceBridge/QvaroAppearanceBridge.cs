@@ -351,6 +351,111 @@ namespace ZeroT.QvaroAppearanceBridge
 		private static void NativeRefresh() { FileManager.Refresh(); }
 
 		private string refreshSummary = "";
+		private string morphSummary = "";
+
+		// ---- morphs: the file's own list is the truth. AppearanceLoader looks every morph up by "Package.N:/Custom/Atom/Person/Morphs/...vmi" in the
+		// Person's morph bank and logs "Missing:" when it is not there. Check each one, and when it is not, make the bank re-read the packages.
+		private static readonly System.Text.RegularExpressions.Regex MorphUidRx = new System.Text.RegularExpressions.Regex("\"([^\"\\\\/:\\r\\n]{1,120}?\\.(?:\\d+|latest|min\\d+):/Custom/Atom/Person/Morphs/[^\"\\r\\n]+?\\.vmi)\"");
+
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static bool MorphPresent(Atom atom, string uid)
+		{
+			try
+			{
+				DAZCharacterSelector sel = atom.GetStorableByID("geometry") as DAZCharacterSelector;
+				return sel != null && sel.morphsControlUI != null && sel.morphsControlUI.GetMorphByUid(uid) != null;
+			}
+			catch { return false; }
+		}
+
+		// VaM only re-reads a bank when the SET of packages with morphs changed; a package registered a moment too late for the first read leaves
+		// that remembered set equal to the new one, so the bank never looks again. Forget it, then ask for the refresh VaM itself runs after a scan.
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static string ForceMorphReingest(Atom atom)
+		{
+			string did = "";
+			try
+			{
+				DAZCharacterSelector sel = atom.GetStorableByID("geometry") as DAZCharacterSelector;
+				if (sel == null) return "no character selector";
+				int banks = 0;
+				foreach (System.Reflection.FieldInfo f in typeof(DAZCharacterSelector).GetFields(AnyMember))
+				{
+					if (f.FieldType != typeof(DAZMorphBank)) continue;
+					DAZMorphBank b = f.GetValue(sel) as DAZMorphBank;
+					if (b == null) continue;
+					foreach (string n in new string[] { "currentLoadedMorphPackageUids", "currentPreloadMorphPackageUids" })
+					{
+						System.Reflection.FieldInfo ff = typeof(DAZMorphBank).GetField(n, AnyMember);
+						if (ff != null) ff.SetValue(b, null);
+					}
+					banks++;
+				}
+				bool changed = sel.RefreshPackageMorphs();
+				did = banks + " bank(s), changed=" + changed;
+			}
+			catch (Exception e) { did = "failed(" + (e.InnerException ?? e).Message + ")"; }
+			return did;
+		}
+
+		private IEnumerator EnsureMorphs(Atom atom, string reference, JSONNode sent)
+		{
+			morphSummary = "";
+			string text = null;
+			try { text = FileManagerSecure.FileExists(reference, false) ? FileManagerSecure.ReadAllText(reference) : null; } catch { }
+			if (string.IsNullOrEmpty(text)) yield break;
+
+			// packages the file names that Qvaro's list did not cover (its catalog can be stale): ask the loader, which can only use VPB's own index for these
+			System.Reflection.MethodInfo ensure = EnsureMethod();
+			int extra = 0;
+			if (ensure != null)
+			{
+				HashSet<string> already = new HashSet<string>();
+				for (int i = 0; sent != null && i < sent.Count; i++) already.Add(sent[i]["uid"].Value);
+				int n = 0;
+				foreach (string uid in Template.RequiredPackages(text, 800))
+				{
+					if (already.Contains(uid) || Registered(uid)) continue;
+					string r = Ask(ensure, uid, "");
+					if (r.StartsWith("loaded:")) extra++;
+					if ((++n % 6) == 0) yield return null;
+				}
+				if (extra > 0)
+				{
+					for (int f = 0; f < 15; f++) yield return null;
+					IEnumerator rc2 = RefreshCatalogs(atom, true);
+					while (true) { bool more2; try { more2 = rc2.MoveNext(); } catch { break; } if (!more2) break; yield return rc2.Current; }
+				}
+			}
+
+			List<string> wanted = new List<string>();
+			foreach (System.Text.RegularExpressions.Match m in MorphUidRx.Matches(text)) if (!wanted.Contains(m.Groups[1].Value)) wanted.Add(m.Groups[1].Value);
+			if (wanted.Count == 0) { if (extra > 0) morphSummary = extra + " more package(s) loaded from the file's own list"; yield break; }
+
+			List<string> missing = new List<string>();
+			string forced = "";
+			for (int round = 0; round < 4; round++)
+			{
+				missing.Clear();
+				foreach (string u in wanted) if (!MorphPresent(atom, u)) missing.Add(u);
+				if (missing.Count == 0) break;
+				// the packages those morphs live in must be readable first
+				foreach (string u in missing)
+				{
+					string g = u.Substring(0, u.IndexOf(":/", StringComparison.Ordinal));
+					if (ensure != null && !Registered(g)) Ask(ensure, g, "");
+				}
+				VpbCall("FlushPendingRegistrationsNow", new Type[] { typeof(int) }, new object[] { 4096 });
+				yield return null; yield return null;
+				forced = ForceMorphReingest(atom);
+				for (int f = 0; f < 20 + round * 20; f++) yield return null;
+			}
+			missing.Clear();
+			foreach (string u in wanted) if (!MorphPresent(atom, u)) missing.Add(u);
+			morphSummary = "morphs: " + (wanted.Count - missing.Count) + "/" + wanted.Count + " in the bank" + (forced.Length > 0 ? " (re-read: " + forced + ")" : "")
+				+ (missing.Count > 0 ? ", NOT found: " + string.Join(", ", missing.GetRange(0, Math.Min(3, missing.Count)).ToArray()) + (missing.Count > 3 ? ", ..." : "") : "");
+			Logger.LogInfo("Qvaro Appearance Bridge: " + morphSummary);
+		}
 
 		private IEnumerator RefreshCatalogs(Atom atom, bool newPackages)
 		{
@@ -462,6 +567,20 @@ namespace ZeroT.QvaroAppearanceBridge
 				}
 			}
 
+			string morphNote = "";
+			if (fail == null && cfgHotLoad.Value)
+			{
+				IEnumerator mm = EnsureMorphs(atom, reference, req["packages"]);
+				while (true)
+				{
+					bool more;
+					try { more = mm.MoveNext(); } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: morphs: " + e); break; }
+					if (!more) break;
+					yield return mm.Current;
+				}
+				morphNote = morphSummary;
+			}
+
 			if (fail == null)
 			{
 				Logger.LogInfo("Qvaro Appearance Bridge: '" + title + "' (" + kind + ") -> " + atom.uid + " with template " + templateName);
@@ -486,7 +605,7 @@ namespace ZeroT.QvaroAppearanceBridge
 			}
 
 			if (fail != null) Status(job, "error", fail);
-			else Status(job, "done", "'" + title + "' sent to " + atom.uid + " (AppearanceLoader is loading it now)" + (needs.Length > 0 ? "; " + needs : ""));
+			else Status(job, "done", "'" + title + "' sent to " + atom.uid + " (AppearanceLoader is loading it now)" + (needs.Length > 0 ? "; " + needs : "") + (morphNote.Length > 0 ? "; " + morphNote : ""));
 			busy = false;
 		}
 

@@ -180,10 +180,11 @@ namespace ZeroT.PackageHotLoader
 
 		private string EnsureCore(string uid, string relPath)
 		{
-			if (string.IsNullOrEmpty(uid) || string.IsNullOrEmpty(relPath)) return "missing";
+			if (string.IsNullOrEmpty(uid)) return "missing";
 			if (VaMHas(uid)) return "have";
 			VpbRegister(uid);
 			if (VaMHas(uid)) { if (instance != null) instance.Logger.LogInfo("Package Hot Loader: " + uid + " registered through VPB"); return "loaded:" + uid; }
+			if (string.IsNullOrEmpty(relPath)) return "missing";   // no file named by the caller: only VPB (which keeps its own index) could have found it
 			string rp = relPath.Replace((char)92, '/').TrimStart('/');
 			if (rp.IndexOf("..", StringComparison.Ordinal) >= 0) return "missing";
 			if (!rp.StartsWith("AddonPackages/", StringComparison.OrdinalIgnoreCase) && !rp.StartsWith("AllPackages/", StringComparison.OrdinalIgnoreCase)) return "missing";
