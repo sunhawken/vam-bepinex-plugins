@@ -23,8 +23,9 @@ namespace ZeroT.QvaroAppearanceBridge
 	[BepInPlugin("com.zerot.qvaroappearancebridge", "Qvaro Appearance Bridge", "1.0.0")]
 	public sealed class QvaroAppearanceBridgePlugin : BaseUnityPlugin
 	{
-		private ConfigEntry<bool> cfgActive, cfgVerbose, cfgHotLoad;
-		private ConfigEntry<float> cfgPoll, cfgTimeout, cfgMaxAge;
+		private ConfigEntry<bool> cfgActive, cfgVerbose, cfgHotLoad, cfgLoop;
+		private ConfigEntry<float> cfgPoll, cfgTimeout, cfgMaxAge, cfgLoopFinish, cfgResolveWait;
+		private ConfigEntry<int> cfgLoopRounds;
 		private ConfigEntry<string> cfgFile, cfgGrid, cfgButton;
 
 		private string vamRoot, queueDir;
@@ -40,6 +41,10 @@ namespace ZeroT.QvaroAppearanceBridge
 			cfgActive = Config.Bind<bool>("General", "Active", true, "Listen for Qvaro's 'send to VaM' requests.");
 			cfgVerbose = Config.Bind<bool>("General", "Verbose", false, "Log every step to the BepInEx log.");
 			cfgHotLoad = Config.Bind<bool>("Requirements", "HotLoad", true, "Before applying, make the packages the file needs (and its own package) available to the running VaM, also those that are switched off (needs VPB for the switched-off ones).");
+			cfgLoop = Config.Bind<bool>("ClosedLoop", "Enabled", true, "After the template has run, read AppearanceLoader's own list of items it could not find, have Qvaro look up the packages for them, load those and load the look again (up to Rounds times).");
+			cfgLoopRounds = Config.Bind<int>("ClosedLoop", "Rounds", 3, "How many look-up and reload rounds at most.");
+			cfgLoopFinish = Config.Bind<float>("ClosedLoop", "FinishWaitSeconds", 120f, "How long to wait for AppearanceLoader to report 'Finished' before reading its list.");
+			cfgResolveWait = Config.Bind<float>("ClosedLoop", "QvaroAnswerSeconds", 20f, "How long to wait for Qvaro's answer (Qvaro must still be open) before going on with what VPB can find alone.");
 			cfgPoll = Config.Bind<float>("General", "PollSeconds", 0.4f, "How often the request folder is looked at.");
 			cfgTimeout = Config.Bind<float>("General", "StepTimeoutSeconds", 20f, "How long to wait for a plugin to start before giving up.");
 			cfgMaxAge = Config.Bind<float>("General", "MaxRequestAgeSeconds", 120f, "A request file older than this (Qvaro sent it while VaM was not running) is dropped instead of applied.");
@@ -230,6 +235,7 @@ namespace ZeroT.QvaroAppearanceBridge
 		// ------------------------------------------------------------------ requirements: hot-load the packages the file needs
 		// The registering itself is done by the standalone ZeroT.PackageHotLoader plugin (no VPB involved); this only asks it, package by package, with the paths Qvaro sent.
 		private string hotSummary = "";
+		private int lastHotLoaded;
 		private static System.Reflection.MethodInfo ensureMethod;
 		private static bool ensureLooked;
 
@@ -302,6 +308,7 @@ namespace ZeroT.QvaroAppearanceBridge
 				if (hotLoaded.Count > 0 && i == 0) for (int f = 0; f < 10; f++) yield return null;   // the file's own package first: let VaM index it
 				else if ((i % 6) == 5) yield return null;   // a few per frame
 			}
+			lastHotLoaded = hotLoaded.Count;
 			if (hotLoaded.Count > 0) for (int f = 0; f < 20; f++) yield return null;
 
 			hotSummary = total == 0 ? "" : "requirements (from Qvaro): " + total + " package(s) VaM lacked, " + known + " already available, " + hotLoaded.Count + " hot-loaded"
@@ -398,12 +405,29 @@ namespace ZeroT.QvaroAppearanceBridge
 			return did;
 		}
 
+		// (the call is made from inside a try: a VaM build / the simulator without these members fails at the call, not inside the helper)
+		private static string ForceMorph(Atom atom) { try { return ForceMorphReingest(atom); } catch (Exception e) { return "unavailable(" + e.GetType().Name + ")"; } }
+		private static bool PresentSafe(Atom atom, string uid) { try { return MorphPresent(atom, uid); } catch { return false; } }
+
+		// VaM's JSON writer may store non-ASCII file names as \uXXXX (Chinese, Japanese, accents...): read them as the real characters before looking anything up.
+		// (ASCII escapes such as \u0022 are left alone: they would change the JSON structure.)
+		public static string UnescapeUnicode(string text)
+		{
+			if (string.IsNullOrEmpty(text) || text.IndexOf("\\u", StringComparison.Ordinal) < 0) return text;
+			return System.Text.RegularExpressions.Regex.Replace(text, "\\\\u([0-9a-fA-F]{4})", delegate(System.Text.RegularExpressions.Match m)
+			{
+				int code = Convert.ToInt32(m.Groups[1].Value, 16);
+				return code < 128 ? m.Value : ((char)code).ToString();
+			});
+		}
+
 		private IEnumerator EnsureMorphs(Atom atom, string reference, JSONNode sent)
 		{
 			morphSummary = "";
 			string text = null;
 			try { text = FileManagerSecure.FileExists(reference, false) ? FileManagerSecure.ReadAllText(reference) : null; } catch { }
 			if (string.IsNullOrEmpty(text)) yield break;
+			text = UnescapeUnicode(text);
 
 			// packages the file names that Qvaro's list did not cover (its catalog can be stale): ask the loader, which can only use VPB's own index for these
 			System.Reflection.MethodInfo ensure = EnsureMethod();
@@ -437,7 +461,7 @@ namespace ZeroT.QvaroAppearanceBridge
 			for (int round = 0; round < 4; round++)
 			{
 				missing.Clear();
-				foreach (string u in wanted) if (!MorphPresent(atom, u)) missing.Add(u);
+				foreach (string u in wanted) if (!PresentSafe(atom, u)) missing.Add(u);
 				if (missing.Count == 0) break;
 				// the packages those morphs live in must be readable first
 				foreach (string u in missing)
@@ -447,11 +471,11 @@ namespace ZeroT.QvaroAppearanceBridge
 				}
 				VpbCall("FlushPendingRegistrationsNow", new Type[] { typeof(int) }, new object[] { 4096 });
 				yield return null; yield return null;
-				forced = ForceMorphReingest(atom);
+				forced = ForceMorph(atom);
 				for (int f = 0; f < 20 + round * 20; f++) yield return null;
 			}
 			missing.Clear();
-			foreach (string u in wanted) if (!MorphPresent(atom, u)) missing.Add(u);
+			foreach (string u in wanted) if (!PresentSafe(atom, u)) missing.Add(u);
 			morphSummary = "morphs: " + (wanted.Count - missing.Count) + "/" + wanted.Count + " in the bank" + (forced.Length > 0 ? " (re-read: " + forced + ")" : "")
 				+ (missing.Count > 0 ? ", NOT found: " + string.Join(", ", missing.GetRange(0, Math.Min(3, missing.Count)).ToArray()) + (missing.Count > 3 ? ", ..." : "") : "");
 			Logger.LogInfo("Qvaro Appearance Bridge: " + morphSummary);
@@ -493,6 +517,182 @@ namespace ZeroT.QvaroAppearanceBridge
 		{
 			try { return (string)ensure.Invoke(null, new object[] { uid, path }) ?? "missing"; }
 			catch (Exception e) { return "failed:" + (e.InnerException ?? e).Message; }
+		}
+
+		// ------------------------------------------------------------------ closed loop: read what AppearanceLoader could not find, fix it, load again
+		// AppearanceLoader keeps its own list of "Missing:", "Missing Hair:" and "Missing Clothing:" lines (a private text field) and writes "Finished" into
+		// its message field when it is done. Whatever the up-front package list missed shows up there, so this does not depend on how the file names things.
+		private string loopSummary = "";
+
+		private static JSONStorableString LoaderText(MVRScript s, string name)
+		{
+			try { System.Reflection.FieldInfo f = s.GetType().GetField(name, AnyMember); return f == null ? null : f.GetValue(s) as JSONStorableString; }
+			catch { return null; }
+		}
+
+		private static MVRScript FindLoader(MVRPluginManager mgr)
+		{
+			foreach (MVRPlugin p in SlotsOf(mgr))
+			{
+				MVRScript sc = ScriptOf(mgr, p);
+				if (sc != null && LoaderText(sc, "missingItem") != null && LoaderText(sc, "message") != null) return sc;
+			}
+			return null;
+		}
+
+		// "Missing:X", "Missing Hair:X", "Missing Clothing:X" -> X (X may itself contain ':' as in Pkg.1:/Custom/...)
+		public static List<string> MissingItems(string text)
+		{
+			List<string> l = new List<string>();
+			if (string.IsNullOrEmpty(text)) return l;
+			foreach (string raw in text.Split('\n'))
+			{
+				string line = raw.Trim();
+				int c = line.IndexOf(':');
+				if (c <= 0) continue;
+				string head = line.Substring(0, c);
+				if (head != "Missing" && head != "Missing Hair" && head != "Missing Clothing") continue;
+				string item = line.Substring(c + 1).Trim();
+				if (item.Length > 0 && !l.Contains(item)) l.Add(item);
+			}
+			return l;
+		}
+
+		private static bool SameSet(List<string> a, List<string> b)
+		{
+			if (a == null || b == null || a.Count != b.Count) return false;
+			foreach (string x in a) if (!b.Contains(x)) return false;
+			return true;
+		}
+
+		private string ResolveFile(string kind, string job) { return Path.Combine(Path.Combine(vamRoot, "Qvaro_Data"), "applyvam_" + kind + "_" + job + ".json"); }
+
+		private void WriteResolveRequest(string job, int round, List<string> items)
+		{
+			try
+			{
+				JSONClass c = new JSONClass();
+				c["job"] = job; c["round"].AsInt = round;
+				JSONArray a = new JSONArray();
+				foreach (string i in items) a.Add(i);
+				c["items"] = a;
+				string fin = ResolveFile("resolve", job), tmp = fin + ".tmp";
+				File.WriteAllText(tmp, c.ToString(), new UTF8Encoding(false));
+				if (File.Exists(fin)) File.Delete(fin);
+				File.Move(tmp, fin);
+			}
+			catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: resolve request: " + e.Message); }
+		}
+
+		private JSONNode ReadResolved(string job, int round)
+		{
+			try
+			{
+				string f = ResolveFile("resolved", job);
+				if (!File.Exists(f)) return null;
+				JSONNode n = JSON.Parse(File.ReadAllText(f));
+				if (n == null || n["round"].AsInt != round) return null;
+				return n["packages"];
+			}
+			catch { return null; }
+		}
+
+		private IEnumerator Drain(IEnumerator it)
+		{
+			while (true)
+			{
+				bool more;
+				try { more = it.MoveNext(); } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: " + e); yield break; }
+				if (!more) yield break;
+				yield return it.Current;
+			}
+		}
+
+		private IEnumerator ClosedLoop(string job, Atom atom, MVRPluginManager mgr, List<Op> ops, string reference, string title)
+		{
+			loopSummary = "";
+			MVRScript loader = FindLoader(mgr);
+			if (loader == null) yield break;   // not an AppearanceLoader-shaped template: nothing to read
+			JSONStorableString msg = LoaderText(loader, "message"), miss = LoaderText(loader, "missingItem");
+			System.Reflection.MethodInfo ensure = EnsureMethod();
+			List<string> missing = new List<string>(), previous = null;
+			int rounds = 0; bool finished = false;
+			string stopped = "";
+			for (int round = 0; ; round++)
+			{
+				// the load that was just started says "Processing" at once; wait for its "Finished"
+				float guard = Time.unscaledTime + 3f;
+				while (Time.unscaledTime < guard && (msg.val ?? "").Contains("Finished")) yield return null;
+				float until = Time.unscaledTime + cfgLoopFinish.Value;
+				while (Time.unscaledTime < until && !(msg.val ?? "").Contains("Finished")) yield return null;
+				finished = (msg.val ?? "").Contains("Finished");
+				for (int f = 0; f < 10; f++) yield return null;
+				missing = MissingItems(miss.val);
+				if (!finished) { stopped = "AppearanceLoader did not report Finished in " + (int)cfgLoopFinish.Value + " s"; break; }
+				if (missing.Count == 0) break;
+				if (round >= cfgLoopRounds.Value) { stopped = "gave up after " + round + " retry round(s)"; break; }
+				if (previous != null && SameSet(previous, missing)) { stopped = "the retry changed nothing"; break; }
+				previous = missing;
+				rounds++;
+				Status(job, "running", "'" + title + "': " + missing.Count + " item(s) missing, round " + rounds + ": looking them up...");
+
+				// 1. packages the lines name outright: VPB can often find them alone
+				int direct = 0; bool morphs = false;
+				foreach (string it in missing)
+				{
+					if (it.EndsWith(".vmi", StringComparison.OrdinalIgnoreCase)) morphs = true;
+					int c = it.IndexOf(":/", StringComparison.Ordinal);
+					if (c > 0 && ensure != null)
+					{
+						string g = it.Substring(0, c);
+						if (!Registered(g) && Ask(ensure, g, "").StartsWith("loaded:")) direct++;
+					}
+				}
+
+				// 2. Qvaro looks the rest up in its catalog (the answer names a package and its file)
+				WriteResolveRequest(job, rounds, missing);
+				JSONNode packages = null;
+				float wait = Time.unscaledTime + cfgResolveWait.Value; int tick = 0;
+				while (Time.unscaledTime < wait) { if ((tick++ % 8) == 0) { packages = ReadResolved(job, rounds); if (packages != null) break; } yield return null; }
+				TryDelete(ResolveFile("resolve", job)); TryDelete(ResolveFile("resolved", job));
+
+				// 3. load them, tell the Person, load the look again
+				int viaQvaro = 0;
+				if (packages != null && packages.Count > 0)
+				{
+					hotSummary = ""; lastHotLoaded = 0;
+					IEnumerator hl = Drain(HotLoad(packages));
+					while (hl.MoveNext()) yield return hl.Current;
+					viaQvaro = lastHotLoaded;
+				}
+				if (direct + viaQvaro == 0 && !morphs) { stopped = packages == null ? "Qvaro did not answer and VPB knows none of them" : "nothing more could be loaded"; break; }
+				IEnumerator rc = Drain(RefreshCatalogs(atom, true));
+				while (rc.MoveNext()) yield return rc.Current;
+				if (morphs)
+				{
+					string did = ForceMorph(atom);
+					for (int f = 0; f < 40; f++) yield return null;
+					if (cfgVerbose.Value) Logger.LogInfo("Qvaro Appearance Bridge: morph bank re-read: " + did);
+				}
+				Logger.LogInfo("Qvaro Appearance Bridge: round " + rounds + ": " + missing.Count + " missing, " + direct + " package(s) found directly, " + viaQvaro + " through Qvaro; loading the look again");
+				for (int i = 0; i < ops.Count; i++)
+				{
+					if (ops[i].Kind != OpKind.Action) continue;
+					IEnumerator again = RunOp(atom, mgr, ops[i]);
+					while (true)
+					{
+						bool more;
+						try { more = again.MoveNext(); } catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: reload: " + e.Message); break; }
+						if (!more) break;
+						if (again.Current is string) continue;
+						yield return again.Current;
+					}
+				}
+			}
+			string rest = missing.Count == 0 ? "" : missing.Count + " still missing (" + string.Join(", ", missing.GetRange(0, Math.Min(3, missing.Count)).ToArray()) + (missing.Count > 3 ? ", ..." : "") + ")";
+			if (missing.Count == 0 && finished) loopSummary = rounds == 0 ? "AppearanceLoader reports nothing missing" : "everything found after " + rounds + " retry round(s)";
+			else loopSummary = rest + (stopped.Length > 0 ? "; " + stopped : "");
+			Logger.LogInfo("Qvaro Appearance Bridge: closed loop: " + loopSummary);
 		}
 
 		// ------------------------------------------------------------------ one request
@@ -604,8 +804,16 @@ namespace ZeroT.QvaroAppearanceBridge
 				}
 			}
 
+			string loopNote = "";
+			if (fail == null && cfgLoop.Value)
+			{
+				IEnumerator cl = Drain(ClosedLoop(job, atom, mgr, ops, reference, title));
+				while (cl.MoveNext()) yield return cl.Current;
+				loopNote = loopSummary;
+			}
+
 			if (fail != null) Status(job, "error", fail);
-			else Status(job, "done", "'" + title + "' sent to " + atom.uid + " (AppearanceLoader is loading it now)" + (needs.Length > 0 ? "; " + needs : "") + (morphNote.Length > 0 ? "; " + morphNote : ""));
+			else Status(job, "done", "'" + title + "' sent to " + atom.uid + " (AppearanceLoader is loading it now)" + (needs.Length > 0 ? "; " + needs : "") + (morphNote.Length > 0 ? "; " + morphNote : "") + (loopNote.Length > 0 ? "; " + loopNote : ""));
 			busy = false;
 		}
 

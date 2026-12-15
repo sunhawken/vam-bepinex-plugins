@@ -13,11 +13,13 @@ namespace ZeroT.PackageHotLoader
 		public static readonly HashSet<string> Off = new HashSet<string>();
 		public static readonly List<string> Loaded = new List<string>();
 		public static readonly List<string> Paths = new List<string>();
+		public static readonly Dictionary<string, string[]> Provides = new Dictionary<string, string[]>();
 		public static string Ensure(string uid, string relPath)
 		{
 			if (uid == "Broken.Pkg.1") return "failed:VaM did not take it";
-			if (!Off.Contains(uid) || string.IsNullOrEmpty(relPath)) return "missing";
-			Paths.Add(relPath);
+			if (!Off.Contains(uid)) return "missing";
+			if (relPath != null && relPath.Length > 0) Paths.Add(relPath);
+			string[] items; if (Provides.TryGetValue(uid, out items)) foreach (string i in items) FakeAppearanceLoader.Have.Add(i);
 			Loaded.Add(uid); return "loaded:" + uid;
 		}
 	}
@@ -30,6 +32,21 @@ public sealed class FakeAppearanceLoader : MVRScript
 	public static int Alive;
 	private JSONStorableString filename, fileUrl;
 	private JSONStorableBool loadPlugin, clearCua, loadCua;
+	// what the real script keeps: a private text field with its "Missing..." lines and a message that ends with "Finished"
+	public static readonly List<string> Wanted = new List<string>();
+	public static readonly HashSet<string> Have = new HashSet<string>();
+	private JSONStorableString message = new JSONStorableString("", ""), missingItem = new JSONStorableString("", "");
+	private float finishAt = -1f;
+	private void Update()
+	{
+		if (finishAt > 0f && Time.unscaledTime >= finishAt)
+		{
+			finishAt = -1f;
+			foreach (string w in Wanted)
+				if (!Have.Contains(w)) missingItem.val += (w.StartsWith("Custom/Hair") ? "Missing Hair:" : w.StartsWith("Custom/Clothing") ? "Missing Clothing:" : "Missing:") + w + "\n";
+			message.val += "Finished";
+		}
+	}
 	public override void Init()
 	{
 		Alive++;
@@ -41,7 +58,7 @@ public sealed class FakeAppearanceLoader : MVRScript
 		foreach (var name in new[] { "Load Appearance From Scene", "Load Appearance from VapPreset", "Load Appearance from JsonPreset" })
 		{
 			string n = name;
-			RegisterAction(new JSONStorableAction(n, () => Calls.Add(n + "|" + filename.val + "|clear=" + clearCua.val + "|cua=" + loadCua.val + "|plugin=" + loadPlugin.val + "|on=" + enabledJSON.val)));
+			RegisterAction(new JSONStorableAction(n, () => { message.val = "Processing"; missingItem.val = ""; finishAt = Time.unscaledTime + 0.3f; Calls.Add(n + "|" + filename.val + "|clear=" + clearCua.val + "|cua=" + loadCua.val + "|plugin=" + loadPlugin.val + "|on=" + enabledJSON.val); }));
 		}
 	}
 	private void OnDestroy() { Alive--; }
@@ -264,6 +281,32 @@ public static class QvaroBridgeScenario
 		h.Check(state == "done" && !msg.Contains("requirements") && ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded.Count == 0, "Requirements.HotLoad off: nothing is registered or reported (" + msg + ")");
 		h.Set("Requirements", "HotLoad", "true");
 		ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Off.Clear();
+
+		// ---- closed loop: AppearanceLoader's own "Missing..." list is read, Qvaro names the packages, they are loaded and the look is loaded again
+		var hl = ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Loaded;
+		hl.Clear(); ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Paths.Clear();
+		FakeAppearanceLoader.Wanted.Clear(); FakeAppearanceLoader.Have.Clear(); FakeAppearanceLoader.Calls.Clear();
+		FakeAppearanceLoader.Wanted.Add("Custom/Hair/Female/X/hairx.vam"); FakeAppearanceLoader.Wanted.Add("Pkg.Y.1:/Custom/Atom/Person/Morphs/female/m.vmi");
+		ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Off.Add("Foo.Hair.1"); ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Off.Add("Pkg.Y.1");
+		ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Provides["Foo.Hair.1"] = new[] { "Custom/Hair/Female/X/hairx.vam" };
+		ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Provides["Pkg.Y.1"] = new[] { "Pkg.Y.1:/Custom/Atom/Person/Morphs/female/m.vmi" };
+		File.WriteAllText(Path.Combine(game, "Qvaro_Data", "applyvam_resolved_j20.json"), "{\"job\":\"j20\",\"round\":1,\"packages\":[{\"uid\":\"Foo.Hair.1\",\"path\":\"AddonPackages/x/Foo.Hair.1.DISABLED\"}]}");
+		st = Request(game, "j20", "scene", "Saves/scene/Z/Goth Mom.json"); h.Step(20f);
+		state = StateOf(st, out msg);
+		h.Check(state == "done" && FakeAppearanceLoader.Calls.Count == 2, "the look is loaded a second time after the missing items were fixed (" + state + ", loads=" + FakeAppearanceLoader.Calls.Count + ": " + msg + ")");
+		h.Check(hl.Contains("Pkg.Y.1") && hl.Contains("Foo.Hair.1"), "the package a line named was found directly, the loose hair path through Qvaro's answer (" + string.Join(", ", hl.ToArray()) + ")");
+		h.Check(msg.Contains("everything found after 1 retry round"), "the result says everything was found (" + msg + ")");
+		h.Check(!File.Exists(Path.Combine(game, "Qvaro_Data", "applyvam_resolved_j20.json")) && !File.Exists(Path.Combine(game, "Qvaro_Data", "applyvam_resolve_j20.json")), "the look-up files are cleaned up");
+
+		// Qvaro closed: nothing answers, the item stays missing and the result says so (no endless retry)
+		hl.Clear(); FakeAppearanceLoader.Calls.Clear(); FakeAppearanceLoader.Have.Clear(); FakeAppearanceLoader.Wanted.Clear();
+		FakeAppearanceLoader.Wanted.Add("Custom/Clothing/Female/Z/nowhere.vam");
+		h.Set("ClosedLoop", "QvaroAnswerSeconds", "2");
+		st = Request(game, "j21", "scene", "Saves/scene/Z/Goth Mom.json"); h.Step(15f);
+		state = StateOf(st, out msg);
+		h.Check(state == "done" && FakeAppearanceLoader.Calls.Count == 1 && msg.Contains("1 still missing (Custom/Clothing/Female/Z/nowhere.vam)"), "an item nobody can supply is reported, not retried forever (" + state + ", loads=" + FakeAppearanceLoader.Calls.Count + ": " + msg + ")");
+		h.Set("ClosedLoop", "QvaroAnswerSeconds", "20");
+		FakeAppearanceLoader.Wanted.Clear(); ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Off.Clear(); hl.Clear();
 
 		// ---- a request that sat there while VaM was not running is dropped, not applied
 		FakeAppearanceLoader.Calls.Clear();
