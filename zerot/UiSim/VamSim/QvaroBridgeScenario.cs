@@ -308,6 +308,23 @@ public static class QvaroBridgeScenario
 		h.Set("ClosedLoop", "QvaroAnswerSeconds", "20");
 		FakeAppearanceLoader.Wanted.Clear(); ZeroT.PackageHotLoader.PackageHotLoaderPlugin.Off.Clear(); hl.Clear();
 
+		// ---- clothing tab: no UIAssist template involved; a package that is not there is reported, the outfit is never touched on failure
+		System.Reflection.MethodInfo same = null;
+		foreach (var asm in AppDomain.CurrentDomain.GetAssemblies()) { var ty = asm.GetType("ZeroT.QvaroAppearanceBridge.QvaroAppearanceBridgePlugin"); if (ty != null) same = ty.GetMethod("SamePath"); }
+		Func<string, string, bool> SamePath = (x, y) => same != null && (bool)same.Invoke(null, new object[] { x, y });
+		h.Check(SamePath("Pkg.Cloth.3:/Custom/Clothing/Female/A/a.vam", "pkg.cloth.latest:/custom/clothing/female/A/a.vam") &&
+			!SamePath("Pkg.Cloth.3:/Custom/Clothing/Female/A/a.vam", "Other.Cloth.3:/Custom/Clothing/Female/A/a.vam") &&
+			!SamePath("Pkg.Cloth.3:/Custom/Clothing/Female/A/a.vam", "Pkg.Cloth.3:/Custom/Clothing/Female/A/b.vam") &&
+			SamePath("Custom/Clothing/Female/A/a.vam", "custom/clothing/female/a/A.vam"), "clothing items are matched by package name + file, whatever the version");
+		FakeAppearanceLoader.Calls.Clear();
+		MVR.FileManagementSecure.FileManagerSecure.SimAddText("Pkg.Cloth.1:/Custom/Clothing/Female/A/a.vam", "{}");
+		st = Request(game, "j30", "clothing", "Pkg.Cloth.1:/Custom/Clothing/Female/A/a.vam"); h.Step(8f);
+		state = StateOf(st, out msg);
+		h.Check(state == "error" && msg.Contains("does not list this clothing item") && FakeAppearanceLoader.Calls.Count == 0, "a clothing item VaM cannot list is reported and nothing else runs (" + state + ": " + msg + ")");
+		st = Request(game, "j31", "clothing", "Saves/scene/Z/Goth Mom.json"); h.Step(3f);
+		state = StateOf(st, out msg);
+		h.Check(state == "error" && msg.Contains("unknown kind"), "the clothing kind only takes .vam / .vap files (" + state + ": " + msg + ")");
+
 		// ---- a request that sat there while VaM was not running is dropped, not applied
 		FakeAppearanceLoader.Calls.Clear();
 		st = Request(game, "j14", "scene", "Saves/scene/Z/Goth Mom.json");

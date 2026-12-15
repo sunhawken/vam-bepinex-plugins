@@ -695,6 +695,211 @@ namespace ZeroT.QvaroAppearanceBridge
 			Logger.LogInfo("Qvaro Appearance Bridge: closed loop: " + loopSummary);
 		}
 
+		// ------------------------------------------------------------------ clothing tab: put ONE clothing item (or clothing preset) on a female Person, changing nothing else
+		// Everything is done through reflection on VaM's own clothing members so a missing member shows up as a clear message, never a crash.
+		private string clothSummary = "", clothFail;
+
+		private static object Member(object o, string name)
+		{
+			if (o == null) return null;
+			try
+			{
+				System.Reflection.FieldInfo f = o.GetType().GetField(name, AnyMember | System.Reflection.BindingFlags.FlattenHierarchy);
+				if (f != null) return f.GetValue(o);
+				System.Reflection.PropertyInfo pr = o.GetType().GetProperty(name, AnyMember);
+				if (pr != null) return pr.GetValue(o, null);
+			}
+			catch { }
+			return null;
+		}
+
+		private static string Str(object o, string name) { object v = Member(o, name); return v == null ? "" : v.ToString(); }
+
+		// "Pkg.3:/Custom/Clothing/x.vam" vs what VaM keeps for a loaded item. The package version may differ; the package name and the file must not.
+		public static bool SamePath(string a, string b)
+		{
+			if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+			a = a.Replace('\\', '/'); b = b.Replace('\\', '/');
+			if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+			int ia = a.IndexOf(":/", StringComparison.Ordinal), ib = b.IndexOf(":/", StringComparison.Ordinal);
+			if (ia < 0 || ib < 0) return false;
+			if (!string.Equals(a.Substring(ia + 2), b.Substring(ib + 2), StringComparison.OrdinalIgnoreCase)) return false;
+			return string.Equals(PackageName(a.Substring(0, ia)), PackageName(b.Substring(0, ib)), StringComparison.OrdinalIgnoreCase);
+		}
+
+		private static string PackageName(string uid)
+		{
+			int d = uid.LastIndexOf('.');
+			if (d <= 0) return uid;
+			string v = uid.Substring(d + 1);
+			int n; bool ver = v == "latest" || int.TryParse(v, out n);
+			return ver ? uid.Substring(0, d) : uid;
+		}
+
+		private static System.Collections.IEnumerable ClothingOf(DAZCharacterSelector sel) { return Member(sel, "clothingItems") as System.Collections.IEnumerable; }
+
+		private static object FindClothing(DAZCharacterSelector sel, string reference, string uidHint)
+		{
+			System.Collections.IEnumerable all = ClothingOf(sel);
+			if (all == null) return null;
+			object byUid = null;
+			foreach (object it in all)
+			{
+				if (it == null) continue;
+				if (SamePath(Str(it, "dynamicRuntimeLoadPath"), reference)) return it;
+				if (byUid == null && uidHint.Length > 0 && (Str(it, "uid") == uidHint || Str(it, "uid").EndsWith(uidHint, StringComparison.OrdinalIgnoreCase))) byUid = it;
+			}
+			return byUid;
+		}
+
+		private static List<string> ActiveClothing(DAZCharacterSelector sel)
+		{
+			List<string> l = new List<string>();
+			System.Collections.IEnumerable all = ClothingOf(sel);
+			if (all != null) foreach (object it in all) if (it != null && Str(it, "active") == "True") l.Add(Str(it, "uid"));
+			return l;
+		}
+
+		private static bool CallSetActive(DAZCharacterSelector sel, object item, bool on)
+		{
+			foreach (System.Reflection.MethodInfo m in sel.GetType().GetMethods())
+			{
+				if (m.Name != "SetActiveClothingItem") continue;
+				System.Reflection.ParameterInfo[] ps = m.GetParameters();
+				if (ps.Length < 2 || ps[0].ParameterType == typeof(string) || !ps[0].ParameterType.IsInstanceOfType(item)) continue;
+				object[] args = new object[ps.Length];
+				args[0] = item; args[1] = on;
+				for (int i = 2; i < ps.Length; i++) args[i] = ps[i].ParameterType.IsValueType ? Activator.CreateInstance(ps[i].ParameterType) : null;
+				m.Invoke(sel, args);
+				return true;
+			}
+			return false;
+		}
+
+		// a clothing preset (.vap) reduced to "put these items on": only the clothing list of the geometry storable (items marked enabled), plus the settings
+		// belonging to those items. Nothing that turns something off, no skin / morphs / hair / physics entries.
+		private static JSONClass ClothingOnly(JSONClass src, out List<string> ids)
+		{
+			ids = new List<string>();
+			JSONClass res = new JSONClass();
+			JSONArray store = new JSONArray();
+			JSONArray keep = new JSONArray();
+			JSONNode storables = src["storables"];
+			if (storables == null) return res;
+			foreach (JSONNode st in storables.AsArray)
+			{
+				if (st["id"].Value != "geometry" || st["clothing"] == null) continue;
+				foreach (JSONNode c in st["clothing"].AsArray)
+				{
+					if (!c["enabled"].AsBool) continue;
+					keep.Add(c);
+					string id = c["id"].Value.Length > 0 ? c["id"].Value : c["name"].Value;
+					if (id.Length > 0) ids.Add(id);
+				}
+			}
+			if (keep.Count == 0) return res;
+			JSONClass geo = new JSONClass(); geo["id"] = "geometry"; geo["clothing"] = keep;
+			store.Add(geo);
+			foreach (JSONNode st in storables.AsArray)
+			{
+				string sid = st["id"].Value;
+				if (sid == "geometry") continue;
+				foreach (string id in ids) if (sid.StartsWith(id, StringComparison.Ordinal)) { store.Add(st); break; }
+			}
+			res["id"] = src["id"].Value.Length > 0 ? src["id"].Value : "Person";
+			res["storables"] = store;
+			return res;
+		}
+
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static string NormId(string id) { try { return FileManager.NormalizeID(id); } catch { return id; } }
+
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static object GetItem(DAZCharacterSelector sel, string id) { try { return sel.GetClothingItem(NormId(id)); } catch { return null; } }
+
+		// merge-apply a reduced clothing preset: mergeRestore stops VaM from clearing all other clothing first
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static void MergeApply(Atom atom, DAZCharacterSelector sel, JSONClass only)
+		{
+			bool had = sel.mergeRestore;
+			try
+			{
+				sel.mergeRestore = true;
+				atom.Restore(only, true, true, false, null, false, false, false, false);
+				atom.LateRestore(only, true, true, false, false, false, false);
+			}
+			finally { sel.mergeRestore = had; }
+		}
+
+		private IEnumerator ApplyClothing(Atom atom, string reference, string uidHint, JSONNode packages)
+		{
+			clothSummary = ""; clothFail = null;
+			DAZCharacterSelector sel = atom.GetStorableByID("geometry") as DAZCharacterSelector;
+			if (sel == null) { clothFail = "'" + atom.uid + "' has no clothing selector"; yield break; }
+			bool preset = reference.EndsWith(".vap", StringComparison.OrdinalIgnoreCase);
+			List<string> before = ActiveClothing(sel);
+			object item = null;
+			List<string> ids = new List<string>();
+
+			if (!preset)
+			{
+				// the item shows up in the Person's list only after VaM has re-read the package: ask again a few times
+				for (int attempt = 0; attempt < 6 && item == null; attempt++)
+				{
+					item = FindClothing(sel, reference, uidHint);
+					if (item != null) break;
+					if (attempt == 1 || attempt == 3) { try { RebuildPerson(atom); } catch { } }
+					for (int f = 0; f < 20; f++) yield return null;
+				}
+				if (item == null) { clothFail = "VaM does not list this clothing item for '" + atom.uid + "' (" + reference + "). Is the package intact and is it a clothing item for women?"; yield break; }
+				string g = Str(item, "gender");
+				if (g.Length > 0 && !g.Equals("Female", StringComparison.OrdinalIgnoreCase)) { clothFail = "that item is " + g.ToLowerInvariant() + " clothing; nothing was changed"; yield break; }
+				if (Str(item, "active") == "True") { clothSummary = "already worn by " + atom.uid + "; nothing changed"; yield break; }
+				bool ok = false;
+				try { ok = CallSetActive(sel, item, true); } catch (Exception e) { clothFail = "VaM refused to put it on: " + (e.InnerException != null ? e.InnerException.Message : e.Message); }
+				if (clothFail != null) yield break;
+				if (!ok) { clothFail = "this VaM has no SetActiveClothingItem to call"; yield break; }
+			}
+			else
+			{
+				JSONClass only = null;
+				try
+				{
+					JSONNode n = SuperController.singleton.LoadJSON(reference);
+					if (n == null) throw new Exception("could not read it");
+					only = ClothingOnly(n.AsObject, out ids);
+				}
+				catch (Exception e) { clothFail = "clothing preset '" + reference + "': " + e.Message; }
+				if (clothFail != null) yield break;
+				if (ids.Count == 0) { clothFail = "that preset does not switch any clothing on; nothing was changed"; yield break; }
+				// every item the preset names must be known to the Person first; wait for the stragglers, never apply half a preset
+				List<string> unknown = new List<string>();
+				for (int attempt = 0; attempt < 6; attempt++)
+				{
+					unknown.Clear();
+					foreach (string id in ids) { object it = null; try { it = GetItem(sel, id); } catch { } if (it == null) unknown.Add(id); }
+					if (unknown.Count == 0) break;
+					if (attempt == 1 || attempt == 3) { try { RebuildPerson(atom); } catch { } }
+					for (int f = 0; f < 20; f++) yield return null;
+				}
+				if (unknown.Count > 0) { clothFail = unknown.Count + " item(s) of the preset are not known to VaM yet (" + string.Join(", ", unknown.GetRange(0, Math.Min(3, unknown.Count)).ToArray()) + "); nothing was changed"; yield break; }
+				try { MergeApply(atom, sel, only); }
+				catch (Exception e) { clothFail = "VaM could not apply the preset: " + (e.InnerException != null ? e.InnerException.Message : e.Message); }
+				if (clothFail != null) yield break;
+			}
+
+			for (int f = 0; f < 15; f++) yield return null;
+			List<string> after = ActiveClothing(sel);
+			List<string> added = new List<string>(), removed = new List<string>();
+			foreach (string a in after) if (!before.Contains(a)) added.Add(a);
+			foreach (string b in before) if (!after.Contains(b)) removed.Add(b);
+			bool worn = false;
+			if (!preset) worn = Str(item, "active") == "True"; else foreach (string id in ids) { object it = null; try { it = GetItem(sel, id); } catch { } if (it != null && Str(it, "active") == "True") { worn = true; break; } }
+			if (!worn) { clothFail = "VaM accepted the request but the clothing is not switched on afterwards"; yield break; }
+			clothSummary = "put on " + atom.uid + ": " + added.Count + " piece(s) added" + (removed.Count > 0 ? ", " + removed.Count + " swapped out of the same region (" + string.Join(", ", removed.GetRange(0, Math.Min(3, removed.Count)).ToArray()) + ")" : "") + "; the rest of the outfit is untouched";
+			Logger.LogInfo("Qvaro Appearance Bridge: clothing " + reference + " -> " + clothSummary);
+		}
+
 		// ------------------------------------------------------------------ one request
 		private void Status(string job, string state, string message)
 		{
@@ -720,7 +925,7 @@ namespace ZeroT.QvaroAppearanceBridge
 				Status(job, "running", "Sending '" + title + "' to VaM...");
 				if (!Template.SaneReference(reference)) fail = "not a VaM file reference: '" + reference + "'";
 				if (fail == null) { kind = Template.KindOf(reference, req["kind"].Value); if (kind.Length == 0) fail = "unknown kind of file: '" + reference + "'"; }
-				if (fail == null) fail = LoadTemplate();
+				if (fail == null && kind != "clothing") fail = LoadTemplate();
 			}
 			catch (Exception e) { fail = e.Message; Logger.LogWarning(e.ToString()); }
 
@@ -749,8 +954,8 @@ namespace ZeroT.QvaroAppearanceBridge
 					atom = PickTarget(req["atom"].Value, out why);
 					if (atom == null) fail = why;
 				}
-				if (fail == null) { mgr = FindManager(atom); if (mgr == null) fail = "'" + atom.uid + "' has no plugin manager"; }
-				if (fail == null) ops = Template.Fill(template, kind, reference);
+				if (fail == null && kind != "clothing") { mgr = FindManager(atom); if (mgr == null) fail = "'" + atom.uid + "' has no plugin manager"; }
+				if (fail == null && kind != "clothing") ops = Template.Fill(template, kind, reference);
 			}
 			catch (Exception e) { fail = e.Message; Logger.LogWarning(e.ToString()); }
 
@@ -767,8 +972,25 @@ namespace ZeroT.QvaroAppearanceBridge
 				}
 			}
 
+			if (fail == null && kind == "clothing")
+			{
+				Status(job, "running", "Putting '" + title + "' on " + atom.uid + "...");
+				IEnumerator cw = ApplyClothing(atom, reference, req["uid"].Value, req["packages"]);
+				while (true)
+				{
+					bool more;
+					try { more = cw.MoveNext(); } catch (Exception e) { clothFail = e.Message; Logger.LogWarning(e.ToString()); break; }
+					if (!more) break;
+					yield return cw.Current;
+				}
+				if (clothFail != null) Status(job, "error", "'" + title + "': " + clothFail + (needs.Length > 0 ? " (" + needs + ")" : ""));
+				else Status(job, "done", "'" + title + "' " + clothSummary + (needs.Length > 0 ? "; " + needs : ""));
+				busy = false;
+				yield break;
+			}
+
 			string morphNote = "";
-			if (fail == null && cfgHotLoad.Value)
+			if (fail == null && cfgHotLoad.Value && kind != "clothing")
 			{
 				IEnumerator mm = EnsureMorphs(atom, reference, req["packages"]);
 				while (true)

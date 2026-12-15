@@ -184,6 +184,7 @@ namespace ZeroT.QvaroAppearanceBridge
 		public static string KindOf(string reference, string hint)
 		{
 			string r = (reference ?? "").ToLowerInvariant();
+			if (hint == "clothing") return r.EndsWith(".vam") || r.EndsWith(".vap") ? "clothing" : "";   // the clothing tab: one item / preset, no UIAssist template
 			if (r.EndsWith(".vap")) return "vap";
 			if (hint == "scene" || r.Contains("/saves/scene/") || r.StartsWith("saves/") || r.Contains(":/saves/")) return "scene";
 			if (r.EndsWith(".json")) return "json";
