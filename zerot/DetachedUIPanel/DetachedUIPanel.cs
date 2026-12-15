@@ -1065,6 +1065,39 @@ namespace DetachedUIPanelStandalone
 			popup = null;
 		}
 
+		private const float FilterH = 22f;
+
+		// Type to narrow the list (every word must appear in the name, names that start with what was typed come first); Enter picks the first match, Esc closes.
+		private static List<string> Filter(List<string> all, string typed)
+		{
+			string[] words = (typed ?? "").Trim().ToLowerInvariant().Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+			if (words.Length == 0)
+			{
+				return all;
+			}
+			List<string> starts = new List<string>();
+			List<string> contains = new List<string>();
+			foreach (string o in all)
+			{
+				string low = o.ToLowerInvariant();
+				bool ok = true;
+				foreach (string w in words)
+				{
+					if (low.IndexOf(w, StringComparison.Ordinal) < 0)
+					{
+						ok = false;
+						break;
+					}
+				}
+				if (ok)
+				{
+					(low.StartsWith(words[0], StringComparison.Ordinal) ? starts : contains).Add(o);
+				}
+			}
+			starts.AddRange(contains);
+			return starts;
+		}
+
 		private void ShowOptions(List<string> options, float top, Action<string> choose)
 		{
 			HidePopup();
@@ -1073,20 +1106,51 @@ namespace DetachedUIPanelStandalone
 				SetStatus("No choices available.");
 				return;
 			}
-			float avail = Mathf.Max(44f, winH - top - Margin);
-			float h = Mathf.Min(Mathf.Min(options.Count * 20f + 8f, 200f), avail);
-			popup = NewRect("Choices", body);
-			SetRect(popup, Margin, top, winW - 2f * Margin, h);
-			popup.gameObject.AddComponent<Image>().color = PanelCol;
-			Outline edge = popup.gameObject.AddComponent<Outline>();
+			float avail = Mathf.Max(44f + FilterH, winH - top - Margin);
+			float h = Mathf.Min(Mathf.Min(options.Count * 20f + 8f, 200f) + FilterH, avail);
+			RectTransform pop = NewRect("Choices", body);
+			popup = pop;
+			SetRect(pop, Margin, top, winW - 2f * Margin, h);
+			pop.gameObject.AddComponent<Image>().color = PanelCol;
+			Outline edge = pop.gameObject.AddComponent<Outline>();
 			edge.effectColor = BorderCol;
 			edge.effectDistance = new Vector2(1f, -1f);
 
-			RectTransform mask = NewRect("Scroll mask", popup);
+			// the type-to-search box
+			RectTransform box = NewRect("Search", pop);
+			box.anchorMin = new Vector2(0f, 1f);
+			box.anchorMax = new Vector2(1f, 1f);
+			box.pivot = new Vector2(0.5f, 1f);
+			box.offsetMin = new Vector2(4f, -4f - FilterH + 2f);
+			box.offsetMax = new Vector2(-4f, -4f);
+			Image boxBg = box.gameObject.AddComponent<Image>();
+			boxBg.color = new Color(0f, 0f, 0f, 0.45f);
+			Text typedText = NewText("Text", box, "", TextAnchor.MiddleLeft);
+			typedText.raycastTarget = false;
+			typedText.rectTransform.anchorMin = Vector2.zero;
+			typedText.rectTransform.anchorMax = Vector2.one;
+			typedText.rectTransform.offsetMin = new Vector2(5f, 0f);
+			typedText.rectTransform.offsetMax = new Vector2(-5f, 0f);
+			typedText.horizontalOverflow = HorizontalWrapMode.Overflow;
+			Text hint = NewText("Hint", box, "type to search...", TextAnchor.MiddleLeft);
+			hint.color = new Color(TextCol.r, TextCol.g, TextCol.b, 0.45f);
+			hint.fontStyle = FontStyle.Italic;
+			hint.rectTransform.anchorMin = Vector2.zero;
+			hint.rectTransform.anchorMax = Vector2.one;
+			hint.rectTransform.offsetMin = new Vector2(5f, 0f);
+			hint.rectTransform.offsetMax = new Vector2(-5f, 0f);
+			InputField field = box.gameObject.AddComponent<InputField>();
+			field.targetGraphic = boxBg;
+			field.textComponent = typedText;
+			field.placeholder = hint;
+			field.lineType = InputField.LineType.SingleLine;
+			field.caretBlinkRate = 0.85f;
+
+			RectTransform mask = NewRect("Scroll mask", pop);
 			mask.anchorMin = Vector2.zero;
 			mask.anchorMax = Vector2.one;
 			mask.offsetMin = new Vector2(4f, 4f);
-			mask.offsetMax = new Vector2(-4f, -4f);
+			mask.offsetMax = new Vector2(-4f, -(4f + FilterH + 2f));
 			mask.gameObject.AddComponent<Image>().color = new Color(0f, 0f, 0f, 0.25f);
 			mask.gameObject.AddComponent<RectMask2D>();
 			ScrollRect sr = mask.gameObject.AddComponent<ScrollRect>();
@@ -1101,24 +1165,60 @@ namespace DetachedUIPanelStandalone
 			content.anchorMax = new Vector2(1f, 1f);
 			content.pivot = new Vector2(0.5f, 1f);
 			content.anchoredPosition = Vector2.zero;
-			content.sizeDelta = new Vector2(0f, options.Count * 20f);
 			sr.content = content;
-			for (int i = 0; i < options.Count; i++)
+
+			List<string> shown = options;
+			Action rebuild = delegate
 			{
-				string selected = options[i];
-				Button b = NewButton("Choice " + i, content, selected, delegate
+				for (int c = content.childCount - 1; c >= 0; c--)
+				{
+					content.GetChild(c).gameObject.SetActive(false);
+					Destroy(content.GetChild(c).gameObject);
+				}
+				shown = Filter(options, field.text);
+				content.sizeDelta = new Vector2(0f, shown.Count * 20f);
+				sr.verticalNormalizedPosition = 1f;
+				for (int i = 0; i < shown.Count; i++)
+				{
+					string selected = shown[i];
+					Button b = NewButton("Choice " + i, content, selected, delegate
+					{
+						HidePopup();
+						choose(selected);
+					});
+					RectTransform rt = b.GetComponent<RectTransform>();
+					rt.anchorMin = new Vector2(0f, 1f);
+					rt.anchorMax = new Vector2(1f, 1f);
+					rt.pivot = new Vector2(0.5f, 1f);
+					rt.anchoredPosition = new Vector2(0f, -i * 20f);
+					rt.sizeDelta = new Vector2(0f, 19f);
+				}
+			};
+			rebuild();
+			field.onValueChanged.AddListener(delegate { rebuild(); });
+			field.onEndEdit.AddListener(delegate
+			{
+				if (popup != pop)
+				{
+					return;
+				}
+				if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+				{
+					if (shown.Count > 0)
+					{
+						string first = shown[0];
+						HidePopup();
+						choose(first);
+					}
+				}
+				else if (Input.GetKeyDown(KeyCode.Escape))
 				{
 					HidePopup();
-					choose(selected);
-				});
-				RectTransform rt = b.GetComponent<RectTransform>();
-				rt.anchorMin = new Vector2(0f, 1f);
-				rt.anchorMax = new Vector2(1f, 1f);
-				rt.pivot = new Vector2(0.5f, 1f);
-				rt.anchoredPosition = new Vector2(0f, -i * 20f);
-				rt.sizeDelta = new Vector2(0f, 19f);
-			}
-			popup.SetAsLastSibling();
+				}
+			});
+			pop.SetAsLastSibling();
+			field.Select();
+			field.ActivateInputField();
 		}
 	}
 
