@@ -79,12 +79,14 @@ namespace ZeroT.ClothingKitButton
 			Kit.ShaderLoaderUrl = Config.Bind<string>("Kit", "ShaderLoaderUrl", Kit.ShaderLoaderUrl, "Plugin 2: loads the shader onto the clothing item.").Value;
 			cfgNewest = Config.Bind<bool>("Kit", "UseNewestVersions", true, "Use the highest ENABLED version of Stopper.ClothingPluginManager, Regguise.CustomShaderLoader, lulu.EZStocking and Regguise.Shader_Stocking by itself (the URLs below are then only the fallback when a package is not found). Off = exactly the URLs below.");
 			ConfigEntry<string> ezUrl = Config.Bind<string>("Kit", "EzStockingUrl", Kit.EzStockingUrl, "Plugin 3: EZStocking.");
-			// an older build wrote its default into the config file: the kit moves up to EZStocking.4 with it (a URL you changed yourself is left alone)
-			if (string.Equals((ezUrl.Value ?? "").Replace('\\', '/').Trim(), "lulu.EZStocking.3:/Custom/Scripts/lulu/EZStocking/EZStocking.cslist", StringComparison.OrdinalIgnoreCase))
+			// older builds wrote their default into the config file: the kit moves up to EZStocking.6 with it (a URL you changed yourself is left alone)
+			string ezNow = (ezUrl.Value ?? "").Replace('\\', '/').Trim();
+			if (string.Equals(ezNow, "lulu.EZStocking.3:/Custom/Scripts/lulu/EZStocking/EZStocking.cslist", StringComparison.OrdinalIgnoreCase) ||
+				string.Equals(ezNow, "lulu.EZStocking.4:/Custom/Scripts/lulu/EZStocking/EZStocking.cslist", StringComparison.OrdinalIgnoreCase))
 			{
 				ezUrl.Value = Kit.EzStockingUrl;
 				Config.Save();
-				Logger.LogInfo("Clothing Kit Button: Kit.EzStockingUrl moved from EZStocking.3 to " + Kit.EzStockingUrl);
+				Logger.LogInfo("Clothing Kit Button: Kit.EzStockingUrl moved from " + ezNow.Substring(0, ezNow.IndexOf(':')) + " to " + Kit.EzStockingUrl);
 			}
 			Kit.EzStockingUrl = ezUrl.Value;
 			Kit.ShaderBundle = Config.Bind<string>("Kit", "ShaderBundle", Kit.ShaderBundle, "The shader asset bundle the shader loader is pointed at.").Value;
@@ -176,7 +178,7 @@ namespace ZeroT.ClothingKitButton
 		}
 
 		// ------------------------------------------------------------------ newest versions
-		// the highest ENABLED version of a package group, as VaM has it registered ("lulu.EZStocking.4"), or null
+		// the highest ENABLED version of a package group, as VaM has it registered ("lulu.EZStocking.6"), or null
 		private static string NewestUid(string group, out int newestAny, out int newestEnabled)
 		{
 			newestAny = 0; newestEnabled = 0;
