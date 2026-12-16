@@ -121,6 +121,39 @@ namespace ZeroT.HudDock
 					_targets.Add(t);
 				}
 			}
+			ApplyOrder();
+		}
+
+		// the saved order of the list: labels the user placed keep that order; a row the saved list does not know (a new plugin) goes right after the row that preceded it by default
+		private void ApplyOrder()
+		{
+			string saved = _order == null ? "" : _order.Value;
+			if (string.IsNullOrEmpty(saved)) return;
+			string[] labels = saved.Split('|');
+			List<Target> result = new List<Target>();
+			List<Target> defaults = new List<Target>(_targets);
+			for (int i = 0; i < labels.Length; i++)
+			{
+				Target t = defaults.Find(x => x.Label == labels[i]);
+				if (t != null && !result.Contains(t)) result.Add(t);
+			}
+			for (int i = 0; i < defaults.Count; i++)
+			{
+				if (result.Contains(defaults[i])) continue;
+				int at = 0;
+				for (int k = i - 1; k >= 0; k--) { int pos = result.IndexOf(defaults[k]); if (pos >= 0) { at = pos + 1; break; } }
+				result.Insert(at, defaults[i]);
+			}
+			_targets.Clear();
+			_targets.AddRange(result);
+		}
+
+		private void SaveOrder()
+		{
+			string[] labels = new string[_targets.Count];
+			for (int i = 0; i < labels.Length; i++) labels[i] = _targets[i].Label;
+			_order.Value = string.Join("|", labels);
+			Config.Save();
 		}
 
 		// find the other plugin and its config entries (it may load after this one, so unfound rows are retried)
@@ -275,7 +308,7 @@ namespace ZeroT.HudDock
 
 		// ------------------------------------------------------------------ config + window state
 		private ConfigEntry<bool> _showWindow, _collapsed, _dpiAware, _hiddenCfg;
-		private ConfigEntry<string> _memory;
+		private ConfigEntry<string> _memory, _order;
 		private ConfigEntry<float> _scale, _winX, _winY, _winW, _winH;
 		private ConfigEntry<string> _extra, _previewRows, _state, _sceneAtoms, _previewAtoms;
 		private ConfigEntry<KeyCode> _hotkey;
@@ -284,6 +317,8 @@ namespace ZeroT.HudDock
 		private bool _dragging, _resizing;
 		private Vector2 _dragStartMouse, _dragStartPos, _resizeStartMouse, _resizeStartSize;
 		private const float MinW = 260f, MaxW = 480f, MinH = 180f, MaxH = 900f;
+		private int _dragRow = -1;   // list row being dragged by its grip (-1 = none)
+		private float _dragScrollAt;
 		private int _first;          // first list row shown (the list scrolls by whole rows)
 		private int _listRows;       // rows that fit, set while drawing
 
@@ -305,6 +340,7 @@ namespace ZeroT.HudDock
 			_state = Config.Bind("State", "Saved", "", "What was showing when Hide all was pressed.");
 			_hiddenCfg = Config.Bind("State", "Hidden", false, "Hide all is active.");
 			_memory = Config.Bind("State", "Memory", "", "Remembered On / Off, shown and collapsed state of every row (label=shown,on,collapsed with 1 / 0 / -), put back when the plugin loads.");
+			_order = Config.Bind("State", "Order", "", "The order of the list, set by dragging a row by its grip (labels separated by |). Saved on every drop.");
 			LoadMemory();
 			_saved = _state.Value ?? "";
 			_hidden = _hiddenCfg.Value;
@@ -570,16 +606,23 @@ namespace ZeroT.HudDock
 				Target t = _targets[_first + r];
 				float ry = y + r * rh;
 				bool vis = t.Visible;
+				// the grip: press and drag it to move the row, it is saved where it is dropped
+				float gw = 12f * s;
+				Rect gripRect = new Rect(x, ry, gw, rh);
+				bool dragged = _dragRow == _first + r;
+				for (int gl = -1; gl <= 1; gl++) Fx.Fill(new Rect(x + 2f * s, ry + rh * 0.5f + gl * 4f * s - 0.5f * s, 7f * s, 1.5f * s), dragged ? Fx.Lite : (gripRect.Contains(ev.mousePosition) ? Fx.Dim : Fx.Faint));
+				if (ev.type == EventType.MouseDown && ev.button == 0 && gripRect.Contains(ev.mousePosition)) { _dragRow = _first + r; ev.Use(); }
+				float lx = x + gw, lw = w - gw;
 				if (!t.Found)
 				{
-					Fx.Text(new Rect(x + 6f * s, ry, w - 6f * s - barW - 44f * s, rh), t.Label.ToUpperInvariant(), small, TextAnchor.MiddleLeft, Fx.Faint, false);
+					Fx.Text(new Rect(lx + 6f * s, ry, w - gw - 6f * s - barW - 44f * s, rh), t.Label.ToUpperInvariant(), small, TextAnchor.MiddleLeft, Fx.Faint, false);
 					Fx.Text(new Rect(x + w - barW - 44f * s, ry, 42f * s, rh), "N/A", small, TextAnchor.MiddleRight, Fx.Faint, false);
 					continue;
 				}
 				float aw = t.CanActive ? 34f * s : 0f;
-				float tw = w - barW - (t.CanCollapse ? cw + gap : 0f) - (aw > 0f ? aw + gap : 0f);
-				if (Fx.Toggle(new Rect(x, ry, tw, rh), t.Label, vis, Fx.Lite, s, false)) { SetVisible(t, !vis); if (!vis) { _hidden = false; _hiddenCfg.Value = false; } }
-				float cx = x + tw + gap;
+				float tw = lw - barW - (t.CanCollapse ? cw + gap : 0f) - (aw > 0f ? aw + gap : 0f);
+				if (Fx.Toggle(new Rect(lx, ry, tw, rh), t.Label, vis, Fx.Lite, s, false)) { SetVisible(t, !vis); if (!vis) { _hidden = false; _hiddenCfg.Value = false; } }
+				float cx = lx + tw + gap;
 				if (aw > 0f)
 				{
 					// the plugin's own on / off ("Active" / "Enabled"): lit = running
@@ -593,6 +636,32 @@ namespace ZeroT.HudDock
 					GUI.enabled = was && vis;
 					if (Fx.Mini(new Rect(cx, ry + 3f * s, cw, rh - 6f * s), t.Collapsed ? "+" : "-", s)) SetCollapsed(t, !t.Collapsed);
 					GUI.enabled = was;
+				}
+			}
+			if (_dragRow >= 0 && ev != null)
+			{
+				int target = Mathf.Clamp(_first + Mathf.FloorToInt((ev.mousePosition.y - y) / rh), 0, n - 1);
+				// near the top / bottom edge of the list the list scrolls while dragging
+				if (Time.realtimeSinceStartup > _dragScrollAt)
+				{
+					if (ev.mousePosition.y < y && _first > 0) { _first--; _dragScrollAt = Time.realtimeSinceStartup + 0.12f; }
+					else if (ev.mousePosition.y > y + _listRows * rh && _first < maxFirst) { _first++; _dragScrollAt = Time.realtimeSinceStartup + 0.12f; }
+				}
+				int shownRow = Mathf.Clamp(target - _first, 0, _listRows - 1);
+				float lineY = y + (target > _dragRow ? shownRow + 1 : shownRow) * rh;
+				if (target != _dragRow) Fx.Fill(new Rect(x, lineY - 1f * s, w - barW, 2f * s), Fx.Lite);
+				if (ev.type == EventType.MouseDrag) ev.Use();
+				else if (ev.type == EventType.MouseUp)
+				{
+					if (target != _dragRow)
+					{
+						Target moved = _targets[_dragRow];
+						_targets.RemoveAt(_dragRow);
+						_targets.Insert(target, moved);
+						SaveOrder();
+					}
+					_dragRow = -1;
+					ev.Use();
 				}
 			}
 			if (barW > 0f)
