@@ -400,6 +400,43 @@ def patch_bl_gaze(t):
                     excludeFromOcclusion = pelvisColliders != null ? pelvisColliders.GetComponentsInChildren<Collider>().Where(x => x.name.StartsWith(s)).ToList() : new List<Collider>();
                     subTargets.AddRange(excludeFromOcclusion.Select(x => x.transform));
                     root = subTargets.Count > 0 ? subTargets[0] : (rootRB != null ? rootRB.transform : atom.transform);""", what='gaze ass male')
+    t = patch(t, """                rootRB = atom.rigidbodies.First(x => x.name == "pelvis");
+                if (person.dcs.gender == DAZCharacterSelector.Gender.Female)
+                {
+                    excludeFromOcclusion = rootRB.transform.Find($"FemaleAutoColliderspelvis").GetComponentsInChildren<Collider>()
+                        .Where(x => x.name.StartsWith("AutoColliderpelvisF")).ToList();
+                    subTargets.AddRange(excludeFromOcclusion.Select(x => x.transform));""", """                rootRB = atom.rigidbodies.FirstOrDefault(x => x.name == "pelvis");   // [OrgasmSuite]
+                if (person.dcs.gender == DAZCharacterSelector.Gender.Female)
+                {
+                    var femPelvis = rootRB != null ? rootRB.transform.Find($"FemaleAutoColliderspelvis") : null;
+                    excludeFromOcclusion = femPelvis != null ? femPelvis.GetComponentsInChildren<Collider>().Where(x => x.name.StartsWith("AutoColliderpelvisF")).ToList() : new List<Collider>();
+                    subTargets.AddRange(excludeFromOcclusion.Select(x => x.transform));""", what='gaze pelvis female')
+    t = patch(t, """                    root = subTargets.Find(x => x.name.EndsWith("F10Joint"));""", """                    root = subTargets.Find(x => x.name.EndsWith("F10Joint")) ?? (subTargets.Count > 0 ? subTargets[0] : (rootRB != null ? rootRB.transform : atom.transform));""", what='gaze pelvis root')
+    t = patch(t, """                    excludeFromOcclusion = rootRB.transform.Find($"MaleAutoColliderspelvis").GetComponentsInChildren<Collider>()
+                        .Where(x => x.name.StartsWith("AutoColliderpelvisF")).ToList();
+                    subTargets.AddRange(excludeFromOcclusion.Select(x => x.transform));
+                    // excludeFromOcclusion.AddRange(person.penetrator.rigidbodies[0].GetComponentsInChildren<Collider>(true).Where(x => x.attachedRigidbody));
+                    root = subTargets[0];""", """                    var malPelvis = rootRB != null ? rootRB.transform.Find($"MaleAutoColliderspelvis") : null;
+                    excludeFromOcclusion = malPelvis != null ? malPelvis.GetComponentsInChildren<Collider>().Where(x => x.name.StartsWith("AutoColliderpelvisF")).ToList() : new List<Collider>();
+                    subTargets.AddRange(excludeFromOcclusion.Select(x => x.transform));
+                    root = subTargets.Count > 0 ? subTargets[0] : (rootRB != null ? rootRB.transform : atom.transform);""", what='gaze pelvis male')
+    return t
+
+
+def patch_bl_ahegao(t):
+    """Ahegao.Run (eye roll / tongue) reached eyes, eye behaviour or tongue morphs that are not there on this body: a null reference on every orgasm. The face
+    expression is cosmetic; the orgasm goes on without it."""
+    t = t.replace(chr(13) + chr(10), chr(10))
+    t = patch(t, """        public void Run()
+        {
+            shutDown = false;""", """        public void Run()
+        {
+            try { RunCore(); } catch (System.NullReferenceException) { }   // [OrgasmSuite]
+        }
+
+        private void RunCore()
+        {
+            shutDown = false;""", what='ahegao run')
     return t
 
 
@@ -417,6 +454,10 @@ def patch_bl_poseme(t):
         private void RemoveUIElementCore(object element)
 \t\t{
             if(element == null) return;""", what='poseme removeuielement')
+    t = patch(t, """                    var person = persons.First(x => x.uid == atom.uid);
+                    if (person.characterListener.dcs.gender == DAZCharacterSelector.Gender.Female)""", """                    var person = persons.FirstOrDefault(x => x.uid == atom.uid);   // [OrgasmSuite] a Person not registered (yet) is not an error
+                    if (person == null) continue;
+                    if (person.characterListener.dcs.gender == DAZCharacterSelector.Gender.Female)""", what='poseme getscenecontent')
     return t
 
 
@@ -448,7 +489,7 @@ def patch_fluidbridge(t):
               '        // [OrgasmSuite] orgasm hooks\n'
               '        CreateHeader("Orgasm Hooks", false, new Color(0.78f, 0.5f, 1f));\n'
               '        trembleOnOrgasmJSON = RegisterToggle("AutoTremble on orgasm", true, false, "Starts AutoTremble on this Person when an orgasm fires and stops it when the fluids stop.");\n'
-              '        shuffleOnOrgasmJSON = RegisterToggle("ZajeShuffle on orgasm", true, true, "Fires the ZajeShuffle Shuffle action (random UIAssist button) on every orgasm.");\n'
+              '        shuffleOnOrgasmJSON = RegisterToggle("ZajeShuffle on orgasm", false, true, "Fires the ZajeShuffle Shuffle action (random UIAssist button) on every orgasm.");\n'
               '        shuffleDelayJSON = RegisterSlider("ZajeShuffle delay (sec)", 0f, 0f, 60f, true, "F1", "How long after the orgasm the shuffle runs. 0 = at once.");\n'
               '        shuffleCooldownJSON = RegisterSlider("ZajeShuffle cooldown (min)", 1f, 1f, 10f, true, "F1", "After a shuffle ran, no further orgasm (on any Person) shuffles again for this long.");\n'
               '        orgasmSeqJSON = new JSONStorableFloat("Orgasm seq", 0f, 0f, 1000000f, false);\n'
@@ -728,7 +769,7 @@ def build():
     add_dll('BodyLanguage_Lite', 'ZeroT.OrgasmSuite.BodyLanguageLite', collect_sources('bllite', 'Custom/Scripts/CheesyFX/BodyLanguage_Lite/', 'BodyLanguage_Lite.cslist', {'BodyLanguage_Lite.cs': patch_lite_collision}))
     add_dll('BodyLanguage_Lite', 'ZeroT.OrgasmSuite.ArousalHUD', collect_sources('bllite', 'Custom/Scripts/CheesyFX/BodyLanguage_Lite/', 'ArousalHUD.cslist'))
     # BodyLanguage (full)
-    bl_sources = collect_sources('bl', 'Custom/Scripts/CheesyFX/BodyLanguage/', 'BodyLanguage.cslist', {'src/FillMeUp/Orifice.cs': patch_bl_orifice, 'src/shared/TouchCollisionTrigger.cs': patch_bl_trigger, 'src/FillMeUp/OrificeTriggerHandler.cs': patch_bl_orificetrigger, 'src/FillMeUp/FillMeUp.cs': lambda s: patch_bl_resources(patch_bl_fillmeup(s)), 'src/ReadMyLips/ReadMyLips.cs': lambda s: patch_bl_moans(patch_bl_orgasm(s)), 'src/ReadMyLips/StimReceiver.cs': patch_bl_stimreceiver, 'src/PoseMe/Gaze.cs': patch_bl_gaze, 'src/PoseMe/PoseMe.cs': patch_bl_poseme})
+    bl_sources = collect_sources('bl', 'Custom/Scripts/CheesyFX/BodyLanguage/', 'BodyLanguage.cslist', {'src/FillMeUp/Orifice.cs': patch_bl_orifice, 'src/shared/TouchCollisionTrigger.cs': patch_bl_trigger, 'src/FillMeUp/OrificeTriggerHandler.cs': patch_bl_orificetrigger, 'src/FillMeUp/FillMeUp.cs': lambda s: patch_bl_resources(patch_bl_fillmeup(s)), 'src/ReadMyLips/ReadMyLips.cs': lambda s: patch_bl_moans(patch_bl_orgasm(s)), 'src/ReadMyLips/StimReceiver.cs': patch_bl_stimreceiver, 'src/PoseMe/Gaze.cs': patch_bl_gaze, 'src/ReadMyLips/Ahegao.cs': patch_bl_ahegao, 'src/PoseMe/PoseMe.cs': patch_bl_poseme})
     bl_sources['OrgasmSuiteFilter.cs'] = FILTER_CS
     add_dll('BodyLanguage', 'ZeroT.OrgasmSuite.BodyLanguage', bl_sources)
     # FluidBridge (patched)

@@ -1003,6 +1003,8 @@ namespace ZeroT.OrgasmSuite
 				if (fb == null) return;
 				bool blOwnsTremble = cfg.Engine == "BodyLanguage";   // the suite follows BodyLanguage's orgasm itself (TrackBodyLanguageOrgasm)
 				string sig = (blOwnsTremble ? "B" : "L") + (cfg.Fluids ? "1" : "0") + (cfg.Tremble ? "1" : "0") + (cfg.Shuffle ? "1" : "0") + (cfg.Wet ? "1" : "0") + (cfg.Wardrobe ? "1" : "0") + cfg.ShuffleDelay.ToString("0.##") + "c" + cfg.ShuffleCooldown.ToString("0.#") + fb.GetInstanceID();
+				// the shuffle switch is checked on EVERY scan, not only when a setting changed: a scene's own restore, a preset or FluidBridge's own default can flip it back on
+				JSONStorableBool zs = fb.GetBoolJSONParam("ZajeShuffle on orgasm"); if (zs != null && zs.val != cfg.Shuffle) zs.val = cfg.Shuffle;
 				string old;
 				if (_pushed.TryGetValue(a.uid, out old) && old == sig) return;
 				JSONStorableBool b = fb.GetBoolJSONParam("Use SexyFluids"); if (b != null) b.val = cfg.Fluids;
