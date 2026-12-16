@@ -947,7 +947,7 @@ namespace ZeroT.QvaroAppearanceBridge
 
 			try
 			{
-				if (fail == null && !FileManagerSecure.FileExists(reference, false)) fail = "VaM cannot see '" + reference + "' (is the package enabled? did VaM finish scanning it?)" + (needs.Length > 0 ? " " + needs : "");
+				if (fail == null && kind != "clothing" && !FileManagerSecure.FileExists(reference, false)) fail = "VaM cannot see '" + reference + "' (is the package enabled? did VaM finish scanning it?)" + (needs.Length > 0 ? " " + needs : "");
 				if (fail == null)
 				{
 					string why;
@@ -974,17 +974,40 @@ namespace ZeroT.QvaroAppearanceBridge
 
 			if (fail == null && kind == "clothing")
 			{
-				Status(job, "running", "Putting '" + title + "' on " + atom.uid + "...");
-				IEnumerator cw = ApplyClothing(atom, reference, req["uid"].Value, req["packages"]);
-				while (true)
+				// one item, or several selected in Qvaro's clothing tab ("items": [{ref, uid}]): each is handled on its own, one failing never undoes the others
+				List<string[]> list = new List<string[]>();
+				if (req["items"] != null && req["items"].Count > 0) { foreach (JSONNode n in req["items"].AsArray) if (n["ref"].Value.Length > 0 && Template.SaneReference(n["ref"].Value)) list.Add(new string[] { n["ref"].Value, n["uid"].Value }); }
+				if (list.Count == 0) list.Add(new string[] { reference, req["uid"].Value });
+				List<string> okNotes = new List<string>(), bad = new List<string>();
+				int worn = 0;
+				for (int k = 0; k < list.Count; k++)
 				{
-					bool more;
-					try { more = cw.MoveNext(); } catch (Exception e) { clothFail = e.Message; Logger.LogWarning(e.ToString()); break; }
-					if (!more) break;
-					yield return cw.Current;
+					string one = list[k][0];
+					string shortName = one.Substring(one.LastIndexOf('/') + 1);
+					Status(job, "running", "Putting " + (list.Count > 1 ? (k + 1) + "/" + list.Count + " " : "") + "'" + (list.Count > 1 ? shortName : title) + "' on " + atom.uid + "...");
+					clothFail = null; clothSummary = "";
+					if (!FileManagerSecure.FileExists(one, false)) clothFail = "VaM cannot see it (is the package enabled?)";
+					else
+					{
+						IEnumerator cw = ApplyClothing(atom, one, list[k][1], req["packages"]);
+						while (true)
+					{
+						bool more;
+						try { more = cw.MoveNext(); } catch (Exception e) { clothFail = e.Message; Logger.LogWarning(e.ToString()); break; }
+						if (!more) break;
+						yield return cw.Current;
+					}
+					}
+					if (clothFail != null) bad.Add(shortName + ": " + clothFail); else { worn++; okNotes.Add(clothSummary); }
 				}
-				if (clothFail != null) Status(job, "error", "'" + title + "': " + clothFail + (needs.Length > 0 ? " (" + needs + ")" : ""));
-				else Status(job, "done", "'" + title + "' " + clothSummary + (needs.Length > 0 ? "; " + needs : ""));
+				string tail = needs.Length > 0 ? "; " + needs : "";
+				if (list.Count == 1)
+				{
+					if (bad.Count > 0) Status(job, "error", "'" + title + "': " + bad[0].Substring(bad[0].IndexOf(": ") + 2) + (needs.Length > 0 ? " (" + needs + ")" : ""));
+					else Status(job, "done", "'" + title + "' " + okNotes[0] + tail);
+				}
+				else if (worn == 0) Status(job, "error", "none of the " + list.Count + " items could be put on: " + string.Join("; ", bad.ToArray()) + tail);
+				else Status(job, "done", worn + " of " + list.Count + " items put on " + atom.uid + (bad.Count > 0 ? "; NOT put on: " + string.Join("; ", bad.ToArray()) : "") + "; the rest of the outfit is untouched" + tail);
 				busy = false;
 				yield break;
 			}

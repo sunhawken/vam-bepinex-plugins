@@ -321,6 +321,17 @@ public static class QvaroBridgeScenario
 		st = Request(game, "j30", "clothing", "Pkg.Cloth.1:/Custom/Clothing/Female/A/a.vam"); h.Step(8f);
 		state = StateOf(st, out msg);
 		h.Check(state == "error" && msg.Contains("does not list this clothing item") && FakeAppearanceLoader.Calls.Count == 0, "a clothing item VaM cannot list is reported and nothing else runs (" + state + ": " + msg + ")");
+		{
+			string qf = Path.Combine(game, "Qvaro_Data", "applyvam_queue");
+			MVR.FileManagementSecure.FileManagerSecure.SimAddText("Pkg.Cloth.1:/Custom/Clothing/Female/B/b.vam", "{}");
+			var q = new JSONClass(); q["job"] = "j32"; q["kind"] = "clothing"; q["ref"] = "Pkg.Cloth.1:/Custom/Clothing/Female/A/a.vam"; q["title"] = "2 clothing items";
+			var arr = new JSONArray(); foreach (string r in new[] { "Pkg.Cloth.1:/Custom/Clothing/Female/A/a.vam", "Pkg.Cloth.1:/Custom/Clothing/Female/B/b.vam", "Pkg.Cloth.1:/Custom/Clothing/Female/C/gone.vam" }) { var o = new JSONClass(); o["ref"] = r; o["uid"] = ""; arr.Add(o); }
+			q["items"] = arr;
+			File.WriteAllText(Path.Combine(qf, "j32.tmp"), q.ToString()); File.Move(Path.Combine(qf, "j32.tmp"), Path.Combine(qf, "j32.json"));
+			h.Step(14f);
+			state = StateOf(Path.Combine(game, "Qvaro_Data", "applyvam_status_j32.json"), out msg);
+			h.Check(state == "error" && msg.Contains("none of the 3 items could be put on") && msg.Contains("a.vam") && msg.Contains("b.vam") && msg.Contains("gone.vam: VaM cannot see it"), "several selected clothing items are each tried and each failure named (" + state + ": " + msg + ")");
+		}
 		st = Request(game, "j31", "clothing", "Saves/scene/Z/Goth Mom.json"); h.Step(3f);
 		state = StateOf(st, out msg);
 		h.Check(state == "error" && msg.Contains("unknown kind"), "the clothing kind only takes .vam / .vap files (" + state + ": " + msg + ")");
