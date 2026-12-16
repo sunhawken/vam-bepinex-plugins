@@ -331,6 +331,95 @@ def patch_bl_orgasm(t):
     return t
 
 
+def patch_bl_stimreceiver(t):
+    """Orgasm / ForceOrgasm threw a NullReferenceException on every call (Orifice.SetPenetrated -> ForceOrgasm, once per frame while a penetrator sat in an orifice):
+    the cumshot handler / its load / a trigger or gaze target was not built (yet). Nothing to do then; each optional step is isolated."""
+    t = t.replace(chr(13) + chr(10), chr(10))
+    t = patch(t, """            if(fullLoad || forceFullLoad) cumshotHandler.load.val = cumshotHandler.load.max;
+            Orgasm();""", """            if (cumshotHandler == null || cumshotHandler.load == null) return;   // [OrgasmSuite]
+            if(fullLoad || forceFullLoad) cumshotHandler.load.val = cumshotHandler.load.max;
+            try { Orgasm(); } catch (System.NullReferenceException) { }""", what='stimreceiver forceorgasm')
+    t = patch(t, """            if (cumshotHandler.load.val < 1f) return;
+            orgasming = true;
+            dynamicStimRegression = 3f*stimRegression;
+            orgasmTimer = 10f;
+            cumshotHandler.Start();
+            onOrgasmTrigger.Trigger();
+            ReadMyLips.Stimulate(100f, true, true);
+            if(penisGazeTarget.enabled.val) Gaze.FocusAll(penisGazeTarget);""", """            if (cumshotHandler == null || cumshotHandler.load == null || cumshotHandler.load.val < 1f) return;   // [OrgasmSuite]
+            orgasming = true;
+            dynamicStimRegression = 3f*stimRegression;
+            orgasmTimer = 10f;
+            try { cumshotHandler.Start(); } catch (System.NullReferenceException) { }
+            try { if (onOrgasmTrigger != null) onOrgasmTrigger.Trigger(); } catch (System.NullReferenceException) { }
+            try { ReadMyLips.Stimulate(100f, true, true); } catch (System.NullReferenceException) { }
+            try { if(penisGazeTarget != null && penisGazeTarget.enabled.val) Gaze.FocusAll(penisGazeTarget); } catch (System.NullReferenceException) { }""", what='stimreceiver orgasm')
+    return t
+
+
+def patch_bl_moans(t):
+    """The voice library is filled from an asset bundle: when it is not loaded (or has fewer clips than levels) every burst moan / moan threw
+    ArgumentOutOfRange from the orifice's FixedUpdate, every frame."""
+    t = t.replace(chr(13) + chr(10), chr(10))
+    t = patch(t, """			moanLibrary[rng.Next(minLvl, 5)].Play(headAudioSource);""", """			PlayClipAt(rng.Next(minLvl, 5));   // [OrgasmSuite]""", what='moan random')
+    t = patch(t, """				moanLibrary[GetMoanLevel()].Play(headAudioSource);""", """				PlayClipAt(GetMoanLevel());   // [OrgasmSuite]""", count=2, what='moan level')
+    t = patch(t, """		private static void PlayRandomMoan(int minLvl)""", """		private static void PlayClipAt(int level)
+		{
+			if (moanLibrary == null || headAudioSource == null || level < 0 || level >= moanLibrary.Count || moanLibrary[level] == null) return;
+			moanLibrary[level].Play(headAudioSource);
+		}
+
+		private static void PlayRandomMoan(int minLvl)""", what='moan helper')
+    return t
+
+
+def patch_bl_gaze(t):
+    """Gaze.Ass counted on a fixed number of colliders under the glute physics mesh; with another body / a half-built person the list is shorter (or the
+    mesh is not there) and the constructor threw, which aborted the whole Person.Init (no penetrator, no orgasm handling)."""
+    t = t.replace(chr(13) + chr(10), chr(10))
+    t = patch(t, """                    rootRB = person.atom.rigidbodies.First(x => x.name == s1);
+                    string s = side == "l" ? "left" : "right";
+                    var path = $"rescale2/geometry/FemaleMorphers/LowerPhysicsMesh/PhysicsMesh{s} glute";
+                    excludeFromOcclusion = atom.transform.Find(path).GetComponentsInChildren<Collider>(true).ToList();
+                    subTargets.AddRange(excludeFromOcclusion.Select(x => x.transform));
+                    root = subTargets[rootId];""", """                    rootRB = person.atom.rigidbodies.FirstOrDefault(x => x.name == s1);   // [OrgasmSuite]
+                    string s = side == "l" ? "left" : "right";
+                    var path = $"rescale2/geometry/FemaleMorphers/LowerPhysicsMesh/PhysicsMesh{s} glute";
+                    var gluteMesh = atom.transform.Find(path);
+                    excludeFromOcclusion = gluteMesh != null ? gluteMesh.GetComponentsInChildren<Collider>(true).ToList() : new List<Collider>();
+                    subTargets.AddRange(excludeFromOcclusion.Select(x => x.transform));
+                    root = subTargets.Count > rootId ? subTargets[rootId] : (subTargets.Count > 0 ? subTargets[subTargets.Count - 1] : (rootRB != null ? rootRB.transform : atom.transform));""", what='gaze ass female')
+    t = patch(t, """                    rootRB = atom.rigidbodies.First(x => x.name == $"pelvis");
+                    string s = side == "l" ? "AutoColliderpelvisBL" : "AutoColliderpelvisBR";
+                    excludeFromOcclusion = rootRB.transform.Find($"MaleAutoColliderspelvis").GetComponentsInChildren<Collider>()
+                        .Where(x => x.name.StartsWith(s)).ToList();
+                    subTargets.AddRange(excludeFromOcclusion.Select(x => x.transform));
+                    root = subTargets[0];""", """                    rootRB = atom.rigidbodies.FirstOrDefault(x => x.name == $"pelvis");   // [OrgasmSuite]
+                    string s = side == "l" ? "AutoColliderpelvisBL" : "AutoColliderpelvisBR";
+                    var pelvisColliders = rootRB != null ? rootRB.transform.Find($"MaleAutoColliderspelvis") : null;
+                    excludeFromOcclusion = pelvisColliders != null ? pelvisColliders.GetComponentsInChildren<Collider>().Where(x => x.name.StartsWith(s)).ToList() : new List<Collider>();
+                    subTargets.AddRange(excludeFromOcclusion.Select(x => x.transform));
+                    root = subTargets.Count > 0 ? subTargets[0] : (rootRB != null ? rootRB.transform : atom.transform);""", what='gaze ass male')
+    return t
+
+
+def patch_bl_poseme(t):
+    """PoseMe's tab switch removes the old tab's UI elements; one that VaM already destroyed (or never made) threw from get_transform and killed CreateUI /
+    Init. Removing an element that is gone is not an error."""
+    t = t.replace(chr(13) + chr(10), chr(10))
+    t = patch(t, """        public void RemoveUIElement(object element)
+\t\t{
+            if(element == null) return;""", """        public void RemoveUIElement(object element)
+        {
+            try { RemoveUIElementCore(element); } catch (System.NullReferenceException) { } catch (MissingReferenceException) { }   // [OrgasmSuite]
+        }
+
+        private void RemoveUIElementCore(object element)
+\t\t{
+            if(element == null) return;""", what='poseme removeuielement')
+    return t
+
+
 def patch_fluidbridge(t):
     t = patch(t, 'const string Version = "27";', 'const string Version = "28";', what='version')
     t = patch(t, '// FluidBridge v13', '// FluidBridge v28 (OrgasmSuite build: orgasm hooks for AutoTremble + ZajeShuffle, per-person settings, male emitters)', what='header')
@@ -639,7 +728,7 @@ def build():
     add_dll('BodyLanguage_Lite', 'ZeroT.OrgasmSuite.BodyLanguageLite', collect_sources('bllite', 'Custom/Scripts/CheesyFX/BodyLanguage_Lite/', 'BodyLanguage_Lite.cslist', {'BodyLanguage_Lite.cs': patch_lite_collision}))
     add_dll('BodyLanguage_Lite', 'ZeroT.OrgasmSuite.ArousalHUD', collect_sources('bllite', 'Custom/Scripts/CheesyFX/BodyLanguage_Lite/', 'ArousalHUD.cslist'))
     # BodyLanguage (full)
-    bl_sources = collect_sources('bl', 'Custom/Scripts/CheesyFX/BodyLanguage/', 'BodyLanguage.cslist', {'src/FillMeUp/Orifice.cs': patch_bl_orifice, 'src/shared/TouchCollisionTrigger.cs': patch_bl_trigger, 'src/FillMeUp/OrificeTriggerHandler.cs': patch_bl_orificetrigger, 'src/FillMeUp/FillMeUp.cs': lambda s: patch_bl_resources(patch_bl_fillmeup(s)), 'src/ReadMyLips/ReadMyLips.cs': patch_bl_orgasm})
+    bl_sources = collect_sources('bl', 'Custom/Scripts/CheesyFX/BodyLanguage/', 'BodyLanguage.cslist', {'src/FillMeUp/Orifice.cs': patch_bl_orifice, 'src/shared/TouchCollisionTrigger.cs': patch_bl_trigger, 'src/FillMeUp/OrificeTriggerHandler.cs': patch_bl_orificetrigger, 'src/FillMeUp/FillMeUp.cs': lambda s: patch_bl_resources(patch_bl_fillmeup(s)), 'src/ReadMyLips/ReadMyLips.cs': lambda s: patch_bl_moans(patch_bl_orgasm(s)), 'src/ReadMyLips/StimReceiver.cs': patch_bl_stimreceiver, 'src/PoseMe/Gaze.cs': patch_bl_gaze, 'src/PoseMe/PoseMe.cs': patch_bl_poseme})
     bl_sources['OrgasmSuiteFilter.cs'] = FILTER_CS
     add_dll('BodyLanguage', 'ZeroT.OrgasmSuite.BodyLanguage', bl_sources)
     # FluidBridge (patched)
