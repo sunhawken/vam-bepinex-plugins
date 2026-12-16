@@ -23,7 +23,7 @@ namespace ZeroT.QvaroAppearanceBridge
 	[BepInPlugin("com.zerot.qvaroappearancebridge", "Qvaro Appearance Bridge", "1.0.0")]
 	public sealed class QvaroAppearanceBridgePlugin : BaseUnityPlugin
 	{
-		private ConfigEntry<bool> cfgActive, cfgVerbose, cfgHotLoad, cfgLoop;
+		private ConfigEntry<bool> cfgActive, cfgVerbose, cfgHotLoad, cfgLoop, cfgClearMorphs;
 		private ConfigEntry<float> cfgPoll, cfgTimeout, cfgMaxAge, cfgLoopFinish, cfgResolveWait;
 		private ConfigEntry<int> cfgLoopRounds;
 		private ConfigEntry<string> cfgFile, cfgGrid, cfgButton;
@@ -40,6 +40,7 @@ namespace ZeroT.QvaroAppearanceBridge
 		{
 			cfgActive = Config.Bind<bool>("General", "Active", true, "Listen for Qvaro's 'send to VaM' requests.");
 			cfgVerbose = Config.Bind<bool>("General", "Verbose", false, "Log every step to the BepInEx log.");
+			cfgClearMorphs = Config.Bind<bool>("Requirements", "ClearMorphsFirst", true, "A file that carries a whole person (scene, appearance preset): set every morph of the target person back to its default (and rebuild the mesh) before packages are hot-loaded, so the previous look cannot stack onto the new one.");
 			cfgHotLoad = Config.Bind<bool>("Requirements", "HotLoad", true, "Before applying, make the packages the file needs (and its own package) available to the running VaM, also those that are switched off (needs VPB for the switched-off ones).");
 			cfgLoop = Config.Bind<bool>("ClosedLoop", "Enabled", true, "After the template has run, read AppearanceLoader's own list of items it could not find, have Qvaro look up the packages for them, load those and load the look again (up to Rounds times).");
 			cfgLoopRounds = Config.Bind<int>("ClosedLoop", "Rounds", 3, "How many look-up and reload rounds at most.");
@@ -376,37 +377,125 @@ namespace ZeroT.QvaroAppearanceBridge
 		}
 
 		// VaM only re-reads a bank when the SET of packages with morphs changed; a package registered a moment too late for the first read leaves
-		// that remembered set equal to the new one, so the bank never looks again. Forget it, then ask for the refresh VaM itself runs after a scan.
+		// that remembered set equal to the new one, so the bank never looks again. When forced, forget it, then ask for the refresh VaM itself runs after a scan.
+		// The refresh throws away every package morph object and builds new ones. VaM's own caller (DAZCharacterRun.RefreshPackageMorphs) first waits for the
+		// character's worker thread and afterwards rebuilds the mesh from the base shape (SmoothResetMorphs): the old morph objects had already pushed their
+		// deltas into the mesh, so without that rebuild the new objects add the same deltas a second time - the person "explodes like a blob".
+		private static object RunOf(DAZCharacterSelector sel)
+		{
+			System.Reflection.FieldInfo f = typeof(DAZCharacterSelector).GetField("_characterRun", AnyMember);
+			return f == null ? null : f.GetValue(sel);
+		}
+
+		private static void WaitRun(object run)
+		{
+			if (run == null) return;
+			System.Reflection.MethodInfo w = run.GetType().GetMethod("WaitForRunTask", AnyMember, null, Type.EmptyTypes, null);
+			if (w != null) w.Invoke(run, null);
+		}
+
 		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-		private static string ForceMorphReingest(Atom atom)
+		private static string ForceMorphReingest(Atom atom, bool force)
 		{
 			string did = "";
 			try
 			{
 				DAZCharacterSelector sel = atom.GetStorableByID("geometry") as DAZCharacterSelector;
 				if (sel == null) return "no character selector";
+				object run = RunOf(sel);
+				WaitRun(run);
 				int banks = 0;
 				foreach (System.Reflection.FieldInfo f in typeof(DAZCharacterSelector).GetFields(AnyMember))
 				{
 					if (f.FieldType != typeof(DAZMorphBank)) continue;
 					DAZMorphBank b = f.GetValue(sel) as DAZMorphBank;
 					if (b == null) continue;
-					foreach (string n in new string[] { "currentLoadedMorphPackageUids", "currentPreloadMorphPackageUids" })
+					if (force)
 					{
-						System.Reflection.FieldInfo ff = typeof(DAZMorphBank).GetField(n, AnyMember);
-						if (ff != null) ff.SetValue(b, null);
+						foreach (string n in new string[] { "currentLoadedMorphPackageUids", "currentPreloadMorphPackageUids" })
+						{
+							System.Reflection.FieldInfo ff = typeof(DAZMorphBank).GetField(n, AnyMember);
+							if (ff != null) ff.SetValue(b, null);
+						}
 					}
 					banks++;
 				}
 				bool changed = sel.RefreshPackageMorphs();
-				did = banks + " bank(s), changed=" + changed;
+				string mesh = "";
+				if (changed && run != null)
+				{
+					System.Reflection.FieldInfo sk = run.GetType().GetField("skinForThread", AnyMember);
+					System.Reflection.MethodInfo smooth = run.GetType().GetMethod("SmoothResetMorphs", AnyMember, null, Type.EmptyTypes, null);
+					if (smooth != null && (sk == null || sk.GetValue(run) != null)) { smooth.Invoke(run, null); mesh = ", mesh rebuilt"; }
+				}
+				did = banks + " bank(s), changed=" + changed + mesh;
 			}
 			catch (Exception e) { did = "failed(" + (e.InnerException ?? e).Message + ")"; }
 			return did;
 		}
 
 		// (the call is made from inside a try: a VaM build / the simulator without these members fails at the call, not inside the helper)
-		private static string ForceMorph(Atom atom) { try { return ForceMorphReingest(atom); } catch (Exception e) { return "unavailable(" + e.GetType().Name + ")"; } }
+		private static string ForceMorph(Atom atom, bool force) { try { return ForceMorphReingest(atom, force); } catch (Exception e) { return "unavailable(" + e.GetType().Name + ")"; } }
+
+		// A look replaces the person's whole shape. Values left over from the previous look must not survive the bank rebuild (VaM saves every non-default
+		// package-morph value, then restores it onto the new morph objects) and must not add to the new look. AppearanceLoader only resets the ordinary
+		// morphs, never the pose-control ones, so those stay at the old look's values too. Zero everything, reset to defaults, rebuild the mesh.
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static string ClearLookMorphs(Atom atom)
+		{
+			DAZCharacterSelector sel = atom.GetStorableByID("geometry") as DAZCharacterSelector;
+			if (sel == null) return "no character selector";
+			object run = RunOf(sel);
+			WaitRun(run);
+			int n = 0;
+			foreach (string uiName in new string[] { "morphsControlUI", "morphsControlUIAlt", "morphsControlUIOtherGender" })
+			{
+				object ui = Member(sel, uiName);
+				if (ui == null) continue;
+				System.Reflection.MethodInfo gm = ui.GetType().GetMethod("GetMorphs", AnyMember, null, Type.EmptyTypes, null);
+				System.Collections.IEnumerable list = gm == null ? null : gm.Invoke(ui, null) as System.Collections.IEnumerable;
+				if (list == null) continue;
+				foreach (object m in list)
+				{
+					if (m == null) continue;
+					System.Reflection.PropertyInfo pv = m.GetType().GetProperty("morphValue", AnyMember);
+					try { if (pv != null && pv.CanWrite) { pv.SetValue(m, 0f, null); n++; } }
+					catch { try { m.GetType().GetMethod("Reset", AnyMember, null, Type.EmptyTypes, null).Invoke(m, null); n++; } catch { } }
+				}
+			}
+			System.Reflection.MethodInfo rd = typeof(DAZCharacterSelector).GetMethod("ResetMorphsToDefault", AnyMember, null, new Type[] { typeof(bool), typeof(bool) }, null);
+			if (rd != null) rd.Invoke(sel, new object[] { true, true });
+			if (run != null)
+			{
+				System.Reflection.MethodInfo sm = run.GetType().GetMethod("SmoothResetMorphs", AnyMember, null, Type.EmptyTypes, null);
+				if (sm != null) sm.Invoke(run, null);
+			}
+			return n + " morph value(s) zeroed";
+		}
+
+		private static string ClearLook(Atom atom) { try { return ClearLookMorphs(atom); } catch (Exception e) { return "unavailable(" + (e.InnerException ?? e).GetType().Name + ": " + (e.InnerException ?? e).Message + ")"; } }
+
+		private static readonly System.Text.RegularExpressions.Regex GeomMorphsRx = new System.Text.RegularExpressions.Regex("\"id\"\\s*:\\s*\"geometry\"", System.Text.RegularExpressions.RegexOptions.Compiled);
+
+		// does this file carry a person's whole morph set (a scene's person, an appearance preset)? Then it replaces the shape instead of adding to it.
+		private static bool CarriesLook(string reference)
+		{
+			try
+			{
+				if (!FileManagerSecure.FileExists(reference, false)) return false;
+				string t = FileManagerSecure.ReadAllText(reference);
+				return !string.IsNullOrEmpty(t) && GeomMorphsRx.IsMatch(t) && t.IndexOf("\"morphs\"", StringComparison.Ordinal) >= 0;
+			}
+			catch { return false; }
+		}
+		// the normal refresh first (VaM compares the package set itself); only when it finds nothing new, the forced one
+		private static string Reingest(Atom atom)
+		{
+			string did = ForceMorph(atom, false);
+			if (did.IndexOf("changed=True", StringComparison.Ordinal) < 0) did = ForceMorph(atom, true);
+			return did;
+		}
+
 		private static bool PresentSafe(Atom atom, string uid) { try { return MorphPresent(atom, uid); } catch { return false; } }
 
 		// VaM's JSON writer may store non-ASCII file names as \uXXXX (Chinese, Japanese, accents...): read them as the real characters before looking anything up.
@@ -471,7 +560,7 @@ namespace ZeroT.QvaroAppearanceBridge
 				}
 				VpbCall("FlushPendingRegistrationsNow", new Type[] { typeof(int) }, new object[] { 4096 });
 				yield return null; yield return null;
-				forced = ForceMorph(atom);
+				forced = Reingest(atom);
 				for (int f = 0; f < 20 + round * 20; f++) yield return null;
 			}
 			missing.Clear();
@@ -670,7 +759,7 @@ namespace ZeroT.QvaroAppearanceBridge
 				while (rc.MoveNext()) yield return rc.Current;
 				if (morphs)
 				{
-					string did = ForceMorph(atom);
+					string did = Reingest(atom);
 					for (int f = 0; f < 40; f++) yield return null;
 					if (cfgVerbose.Value) Logger.LogInfo("Qvaro Appearance Bridge: morph bank re-read: " + did);
 				}
@@ -958,6 +1047,14 @@ namespace ZeroT.QvaroAppearanceBridge
 				if (fail == null && kind != "clothing") ops = Template.Fill(template, kind, reference);
 			}
 			catch (Exception e) { fail = e.Message; Logger.LogWarning(e.ToString()); }
+
+			if (fail == null && kind != "clothing" && cfgClearMorphs.Value && CarriesLook(reference))
+			{
+				Status(job, "running", "Clearing the previous look's morphs on " + atom.uid + "...");
+				string cleared = ClearLook(atom);
+				Logger.LogInfo("Qvaro Appearance Bridge: previous look cleared on " + atom.uid + ": " + cleared);
+				for (int f = 0; f < 10; f++) yield return null;
+			}
 
 			if (fail == null && req["packages"] != null && req["packages"].Count > 0)
 			{
