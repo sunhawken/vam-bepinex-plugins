@@ -200,7 +200,7 @@ def worn_state():
         for w in a.get('items', []):
             m = CAT.match_ref(w.get('ref', ''))
             items.append({'uid': w.get('uid', ''), 'name': w.get('name', '') or w.get('uid', ''), 'creator': w.get('creator', ''),
-                          'ref': w.get('ref', ''), 'tags': w.get('tags', ''), 'id': m['id'] if m else '', 'locked': bool(w.get('locked', False)),
+                          'ref': w.get('ref', ''), 'tags': w.get('tags', ''), 'id': m['id'] if m else '', 'locked': str(w.get('locked', False)).lower() == 'true',
                           'license': m['license'] if m else ''})
         items.sort(key=lambda x: x['name'].lower())
         atoms.append({'uid': a.get('uid', ''), 'items': items})
