@@ -45,7 +45,8 @@ namespace ZeroT.ClothingKitButton
 		private readonly Dictionary<string, int> attempts = new Dictionary<string, int>();
 		private readonly Dictionary<string, float> nextTry = new Dictionary<string, float>();
 		private readonly HashSet<string> autoBusy = new HashSet<string>();
-		private float loadedAt, nextAuto;
+		private float loadedAt, nextAuto, nextClosetPoll, nextKitState;
+		private string lastKitSig = "";
 		private bool wasLoading = true;
 		private string MemoryPath { get { return System.IO.Path.Combine(System.IO.Path.Combine(System.IO.Path.Combine(System.IO.Path.Combine(Paths.GameRootPath, "Saves"), "PluginData"), "ZeroT"), System.IO.Path.Combine("ClothingKit", "items.txt")); } }
 
@@ -138,6 +139,7 @@ namespace ZeroT.ClothingKitButton
 			}
 			RefreshVersions(false);
 			AutoApply(now);
+			if (now >= nextClosetPoll) { nextClosetPoll = now + 0.5f; try { ClosetBridge(now); } catch (Exception e) { Logger.LogWarning("Clothing Kit Button: closet bridge: " + e.Message); } }
 			if (now >= nextRefresh)
 			{
 				nextRefresh = now + 1f;
@@ -149,6 +151,136 @@ namespace ZeroT.ClothingKitButton
 					try { SetState(b, Inspect(b.Item) ? "applied" : "idle"); } catch { }
 				}
 			}
+		}
+
+		// ------------------------------------------------------------------ VaM Closet (the desktop clothing app)
+		// <VaM>\Qvaro_Data\kit_queue\<job>.json  {job, atom, items:[{uid}]}   toggles the kit on each of those worn items (kit on -> off, off -> on)
+		// <VaM>\Qvaro_Data\clothing_kit_state.json {atoms:[{uid, items:[uid of every worn item that has the whole kit]}]}   rewritten when it changes
+		// The result of a request goes to <VaM>\Qvaro_Data\applyvam_status_<job>.json, like the other Closet requests.
+		private static string QData { get { return System.IO.Path.Combine(Paths.GameRootPath, "Qvaro_Data"); } }
+		private readonly HashSet<string> closetBusy = new HashSet<string>();
+
+		private static void WriteStatus(string job, string state, string message)
+		{
+			try
+			{
+				JSONClass c = new JSONClass(); c["job"] = job; c["state"] = state; c["message"] = message;
+				System.IO.File.WriteAllText(System.IO.Path.Combine(QData, "applyvam_status_" + job + ".json"), c.ToString(), new UTF8Encoding(false));
+			}
+			catch { }
+		}
+
+		private static bool FemalePerson(Atom a, out DAZCharacterSelector cs)
+		{
+			cs = null;
+			if (a == null || a.type != "Person") return false;
+			cs = a.GetStorableByID("geometry") as DAZCharacterSelector;
+			return cs != null && cs.gender == DAZCharacterSelector.Gender.Female && cs.clothingItems != null;
+		}
+
+		private void ClosetBridge(float now)
+		{
+			SuperController sc = SuperController.singleton;
+			if (sc == null || !cfgActive.Value) return;
+			string dir = System.IO.Path.Combine(QData, "kit_queue");
+			if (System.IO.Directory.Exists(dir))
+			{
+				string[] files = System.IO.Directory.GetFiles(dir, "*.json");
+				Array.Sort(files, StringComparer.Ordinal);
+				for (int f = 0; f < files.Length && f < 3; f++)
+				{
+					string text;
+					try { text = System.IO.File.ReadAllText(files[f]); } catch { continue; }
+					JSONNode req;
+					try { req = JSON.Parse(text); } catch { req = null; }
+					double age = (DateTime.UtcNow - System.IO.File.GetLastWriteTimeUtc(files[f])).TotalSeconds;
+					if (req == null) { if (age > 5) try { System.IO.File.Delete(files[f]); } catch { } continue; }
+					try { System.IO.File.Delete(files[f]); } catch { }
+					string job = req["job"].Value; foreach (char ch in System.IO.Path.GetInvalidFileNameChars()) job = job.Replace(ch, '_');
+					if (job.Length == 0) job = "kit" + f;
+					if (age > 60) { WriteStatus(job, "error", "the request was older than 60 s, so it was dropped"); continue; }
+					StartCoroutine(KitJob(job, req));
+				}
+			}
+			if (now >= nextKitState)
+			{
+				nextKitState = now + 1.5f;
+				JSONClass root = new JSONClass(); JSONArray atoms = new JSONArray(); System.Text.StringBuilder sig = new System.Text.StringBuilder();
+				foreach (Atom a in sc.GetAtoms())
+				{
+					DAZCharacterSelector cs;
+					if (!FemalePerson(a, out cs)) continue;
+					JSONClass aj = new JSONClass(); aj["uid"] = a.uid; JSONArray items = new JSONArray();
+					sig.Append('|').Append(a.uid);
+					foreach (DAZClothingItem it in cs.clothingItems)
+					{
+						if (it == null || !it.active || IsCreatorItem(it, cs)) continue;
+						bool has = false; try { has = Inspect(it); } catch { }
+						if (has) { items.Add(new JSONData(it.uid)); sig.Append(';').Append(it.uid); }
+					}
+					aj.Add("items", items); atoms.Add(aj);
+				}
+				root.Add("atoms", atoms);
+				string s = sig.ToString();
+				if (s != lastKitSig)
+				{
+					lastKitSig = s;
+					try
+					{
+						System.IO.Directory.CreateDirectory(QData);
+						string path = System.IO.Path.Combine(QData, "clothing_kit_state.json");
+						System.IO.File.WriteAllText(path + ".tmp", root.ToString(), new UTF8Encoding(false));
+						System.IO.File.Copy(path + ".tmp", path, true);
+						System.IO.File.Delete(path + ".tmp");
+					}
+					catch { }
+				}
+			}
+		}
+
+		private IEnumerator KitJob(string job, JSONNode req)
+		{
+			SuperController sc = SuperController.singleton;
+			if (sc == null || sc.isLoading) { WriteStatus(job, "error", "a scene is loading - try again in a moment"); yield break; }
+			Atom atom = null; DAZCharacterSelector cs = null;
+			string uid = req["atom"].Value;
+			if (uid.Length > 0) { Atom a = sc.GetAtomByUid(uid); if (FemalePerson(a, out cs)) atom = a; }
+			if (atom == null) { WriteStatus(job, "error", "'" + uid + "' is not a female Person in this scene"); yield break; }
+			int on = 0, off = 0, bad = 0; List<string> notes = new List<string>();
+			if (req["items"] == null || req["items"].Count == 0) { WriteStatus(job, "error", "no clothing item named"); yield break; }
+			foreach (JSONNode n in req["items"].AsArray)
+			{
+				string iu = n["uid"].Value;
+				DAZClothingItem item = null;
+				foreach (DAZClothingItem it in cs.clothingItems) if (it != null && it.active && it.uid == iu) { item = it; break; }
+				string key = atom.uid + "|" + iu;
+				if (item == null) { bad++; notes.Add("not worn: " + iu); continue; }
+				if (IsCreatorItem(item, cs)) { bad++; notes.Add(item.displayName + ": not a real clothing item"); continue; }
+				if (closetBusy.Contains(key) || autoBusy.Contains(key)) { bad++; notes.Add(item.displayName + ": already busy"); continue; }
+				closetBusy.Add(key);
+				WriteStatus(job, "running", "Kit on '" + item.displayName + "'...");
+				RefreshVersions(true);
+				bool had = false; try { had = Inspect(item); } catch { }
+				CardButton ghost = new CardButton(); ghost.Item = item; ghost.Selector = cs; ghost.Busy = true;
+				IEnumerator run = had ? RemoveKit(ghost) : ApplyKit(ghost);
+				while (true)
+				{
+					bool more;
+					try { more = run.MoveNext(); } catch (Exception e) { Logger.LogWarning("Clothing Kit Button: " + e); ghost.State = "error"; more = false; }
+					if (!more) break;
+					yield return run.Current;
+				}
+				closetBusy.Remove(key);
+				bool now = false; try { now = Inspect(item); } catch { }
+				if (ghost.State == "error") { bad++; notes.Add(item.displayName + ": failed (see the VaM message log)"); }
+				else if (had && !now) off++;
+				else if (!had && now) on++;
+				else { bad++; notes.Add(item.displayName + ": " + (had ? "kit is still on" : "kit did not stay on (a plugin may be waiting for a security confirmation in VaM)")); }
+			}
+			string msg = (on > 0 ? "kit put on " + on + " piece(s)" : "") + (on > 0 && off > 0 ? ", " : "") + (off > 0 ? "kit taken off " + off + " piece(s)" : "");
+			if (bad > 0) msg += (msg.Length > 0 ? "; " : "") + string.Join("; ", notes.ToArray());
+			WriteStatus(job, on + off > 0 ? "done" : "error", msg.Length > 0 ? msg : "nothing done");
+			lastKitSig = "";
 		}
 
 		// cards that were built before this plugin started (or by another path)

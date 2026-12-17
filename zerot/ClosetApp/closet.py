@@ -189,7 +189,13 @@ def drop(folder, name, obj):
     os.replace(tmp, os.path.join(folder, name + '.json'))
 
 
+def kit_state():
+    d = read_json(os.path.join(QDATA, 'clothing_kit_state.json')) or {}
+    return {a.get('uid', ''): set(a.get('items', [])) for a in d.get('atoms', [])}
+
+
 def worn_state():
+    kits = kit_state()
     d = read_json(os.path.join(QDATA, 'worn_clothing.json'))
     if not d:
         return {'alive': False, 'current': '', 'atoms': [], 'age': None}
@@ -198,9 +204,10 @@ def worn_state():
     for a in d.get('atoms', []):
         items = []
         for w in a.get('items', []):
+            kit = w.get('uid', '') in kits.get(a.get('uid', ''), set())
             m = CAT.match_ref(w.get('ref', ''))
             items.append({'uid': w.get('uid', ''), 'name': w.get('name', '') or w.get('uid', ''), 'creator': w.get('creator', ''),
-                          'ref': w.get('ref', ''), 'tags': w.get('tags', ''), 'id': m['id'] if m else '', 'locked': str(w.get('locked', False)).lower() == 'true',
+                          'ref': w.get('ref', ''), 'tags': w.get('tags', ''), 'id': m['id'] if m else '', 'locked': str(w.get('locked', False)).lower() == 'true', 'kit': kit,
                           'license': m['license'] if m else ''})
         items.sort(key=lambda x: x['name'].lower())
         atoms.append({'uid': a.get('uid', ''), 'items': items})
@@ -245,6 +252,15 @@ def api_lock(body):
         if not req['items']:
             return {'ok': False, 'error': 'nothing selected'}, 400
     drop(os.path.join(QDATA, 'closet_queue'), job, req)
+    return {'ok': True, 'job': job}, 200
+
+
+def api_kit(body):
+    job = new_job('s')
+    items = [{'uid': i.get('uid', '')} for i in body.get('items', []) if i.get('uid')]
+    if not items:
+        return {'ok': False, 'error': 'nothing selected'}, 400
+    drop(os.path.join(QDATA, 'kit_queue'), job, {'job': job, 'atom': body.get('atom', ''), 'items': items})
     return {'ok': True, 'job': job}, 200
 
 
@@ -386,6 +402,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b'{}')
             if self.path == '/api/add':
                 d, c = api_add(body)
+            elif self.path == '/api/kit':
+                d, c = api_kit(body)
             elif self.path == '/api/lock':
                 d, c = api_lock(body)
             elif self.path == '/api/unequip':
