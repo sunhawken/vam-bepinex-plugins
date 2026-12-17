@@ -45,6 +45,11 @@ select.btn{padding:0 8px}
 .rm{background:#4a1a24;border-color:var(--red);color:#ffd0d8;width:auto;padding:0 10px;font-weight:700}.rm:hover{background:var(--red)}
 .kbtn{position:absolute;left:44px;bottom:66px;height:32px;padding:0 8px;border-radius:6px;background:#0f3d3a;border:1px solid #1c968c;color:#bff;font-weight:700;display:flex;align-items:center;cursor:pointer}.kbtn:hover{background:#17635d}.kbtn.on{background:#15532f;border-color:#26a65b;color:#bff5d0}
 .btn.kit{background:#0f3d3a;border-color:#1c968c;color:#bff}.btn.kit:hover{background:#17635d}.btn.kit.on{background:#15532f;border-color:#26a65b;color:#bff5d0}
+.fxrow{position:absolute;left:6px;right:6px;bottom:102px;display:flex;align-items:center;gap:6px}
+.fxb{height:26px;padding:0 8px;border-radius:6px;background:#3d2a0f;border:1px solid #c98a2b;color:#ffe2b3;font-weight:700;cursor:pointer;flex:none;display:flex;align-items:center}.fxb:hover{background:#6b4a17}
+.dsl{flex:1;min-width:40px;accent-color:#c070ff;height:18px}.dpc{font-size:11px;color:#d9b8ff;min-width:30px;text-align:right;flex:none}
+.fxbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.fxbar .dsl{width:200px;flex:none}.fxbar label{color:var(--mut);font-size:12px}
+.wrow .fxb{height:34px}.wrow .wt .dsl{width:100%;display:block;margin-top:4px}
 .ibtn{position:absolute;left:6px;bottom:66px;width:32px;height:32px;border-radius:6px;background:#0e0e10;border:1px solid #fff;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:15px}
 .ibtn:hover{background:#2c2c31}
 #app.split{grid-template-columns:64px minmax(0,1fr) clamp(340px,40vw,620px)}
@@ -193,6 +198,26 @@ async function sendIds(ids){
  if(!d.ok){toast(d.error||'failed','err');return}
  S.sel.clear();bar();paint();follow(d.job,ids.length>1?'Putting '+ids.length+' pieces on':'Putting it on');
 }
+async function fx(body,label){
+ const d=await api('/api/fx',Object.assign({atom:S.wornAtom||''},body));
+ if(!d.ok){toast(d.error||'failed','err');return}
+ return follow(d.job,label);
+}
+const dsend={};
+function dissolveSend(name,v,final){
+ const k=name||'*',now=Date.now();
+ if(!final&&dsend[k]&&now-dsend[k]<350)return;
+ dsend[k]=now;
+ api('/api/fx',{action:'dissolve',value:v,item:name||'',atom:S.wornAtom||''}).then(d=>{if(final&&d.ok)follow(d.job,v>0?'Dissolve '+Math.round(v*100)+'%'+(name?' on '+name:''):'Restoring'+(name?' '+name:' everything'));else if(!d.ok)toast(d.error||'failed','err')});
+}
+function ripOne(name,locked){
+ if(locked){toast('That piece is locked. Unlock it first.','err');return}
+ if(confirm('Rip "'+name+'"?'))fx({action:'rip',item:name},'Ripping '+name);
+}
+document.addEventListener('input',e=>{const s=e.target.closest&&e.target.closest('[data-dsl]');if(!s)return;
+ const pc=s.parentElement.querySelector('.dpc');if(pc)pc.textContent=s.value+'%';dissolveSend(s.dataset.name,s.value/100,false)});
+document.addEventListener('change',e=>{const s=e.target.closest&&e.target.closest('[data-dsl]');if(s)dissolveSend(s.dataset.name,s.value/100,true)});
+document.addEventListener('click',e=>{const r=e.target.closest&&e.target.closest('[data-rip]');if(r){e.stopPropagation();ripOne(r.dataset.name,r.dataset.locked==='1');return}if(e.target.closest&&e.target.closest('[data-dsl]'))e.stopPropagation()},true);
 async function kit(uid,name){
  const d=await api('/api/kit',{items:[{uid}],atom:S.wornAtom||''});
  if(!d.ok){toast(d.error||'failed','err');return}
@@ -219,7 +244,7 @@ async function pollWorn(){
  const a=curAtom();const n=a?a.items.length:0;
  const b=$('#wbadge');b.style.display=n?'flex':'none';b.textContent=n;
  $('#dot').className=w.alive?'live':'dead';$('#dot').title=w.alive?'VaM connected':'VaM not connected';
- const sig=JSON.stringify([w.alive,S.wornAtom,w.atoms.map(x=>[x.uid,x.items.map(i=>i.uid+(i.locked?'*':'')+(i.kit?'#':''))])]);
+ const sig=JSON.stringify([w.alive,S.wornAtom,w.atoms.map(x=>[x.uid,x.fx&&x.fx.dissolve,x.fx&&x.fx.ripper,x.items.map(i=>i.uid+(i.locked?'*':'')+(i.kit?'#':'')+(i.rippable?'r':''))])]);
  if(sig!==wsig){wsig=sig;const had=new Set(S.items.filter(i=>i.worn).map(i=>i.id));
   if(S.tab==='worn')paintWorn();else{refreshFlags();paintSide()}}
 }
@@ -235,6 +260,15 @@ function paintWorn(){
  if(!w){g.innerHTML='';return}
  const opts=w.atoms.map(x=>`<option ${x.uid===S.wornAtom?'selected':''}>${esc(x.uid)}</option>`).join('');
  $('#top').innerHTML=`<div class="cnt">Worn now</div><select class="btn" id="atomsel">${opts||'<option>—</option>'}</select><span class="st" style="color:var(--mut)">${w.alive?'● live':'○ VaM not connected'}</span><div style="flex:1"></div><button class="btn lock" id="lall" ${a&&a.items.length?'':'disabled'}>🔒 Lock all</button><button class="btn" id="ulall" ${a&&a.items.some(i=>i.locked)?'':'disabled'}>🔓 Unlock all</button><button class="btn red" id="rall" ${a&&a.items.length?'':'disabled'}>✕ Take everything off</button>`;
+ const fb=document.createElement('div');fb.className='fxbar';fb.style.cssText='width:100%;flex-basis:100%;margin-top:6px';
+ const dv0=a&&a.fx?Math.round(a.fx.dv*100):0;
+ fb.innerHTML=`<span class="cnt" style="font-size:13px">✨ Effects (worn pieces only)</span><label>Dissolve all</label><input type="range" class="dsl" id="dall" min="0" max="100" value="${dv0}" ${a?'':'disabled'}><span class="dpc" id="dallv">${dv0}%</span><button class="fxb" id="ripall" ${a&&a.items.length?'':'disabled'} title="Rip every worn piece that is not locked and has cloth simulation">✂ Rip all unlocked</button><button class="btn" id="rstall" ${a&&a.items.length?'':'disabled'} title="Put every ripped piece back together">↺ Restore all</button>`;
+ $('#top').appendChild(fb);
+ $('#dall').oninput=e=>{$('#dallv').textContent=e.target.value+'%';dissolveSend(null,e.target.value/100,false)};
+ $('#dall').onchange=e=>dissolveSend(null,e.target.value/100,true);
+ $('#ripall').onclick=()=>{const names=a.items.filter(i=>!i.locked&&i.rippable).map(i=>i.name);if(!names.length){toast('Nothing to rip: no unlocked piece has cloth simulation (or the Ripper has not scanned yet).','err');return}
+  if(confirm('Rip '+names.length+' piece(s) on '+a.uid+'?\n\n'+names.join('\n')))fx({action:'rip',items:names},'Ripping')};
+ $('#rstall').onclick=()=>fx({action:'restore'},'Restoring everything');
  $('#atomsel').onchange=e=>{S.wornAtom=e.target.value;wsig='';pollWorn()};
  $('#lall').onclick=()=>lock([],true,true);$('#ulall').onclick=()=>lock([],false,true);
  $('#rall').onclick=()=>{if(confirm('Take everything off '+(a?a.uid:'')+'?'))unequip([],'',true)};
@@ -245,7 +279,7 @@ function paintWorn(){
  m.style.display='none';
  g.innerHTML=a.items.map(i=>`<div class="card worn" ${i.id?`data-id="${i.id}"`:''}><div class="im">👕${i.id?`<img loading="lazy" src="/thumb?id=${i.id}" onerror="this.remove()">`:''}
   ${i.license?`<span class="lic ${LIC(i.license)}">${esc(i.license)}</span>`:''}<span class="cre">${esc(i.creator||'')}</span></div><div class="nm">${esc(i.name)}</div>
-  ${i.locked?'<span class="lockb">🔒 LOCKED</span>':''}<div class="rm" ${i.locked?'style="opacity:.45"':''} data-wrm="1" data-locked="${i.locked?1:0}" data-uid="${esc(i.uid)}" data-ref="${esc(i.ref)}" data-name="${esc(i.name)}">✕ Remove</div><div class="ibtn" data-lk="${i.locked?0:1}" data-uid="${esc(i.uid)}" title="${i.locked?'Unlock':'Lock so nothing can take it off'}">${i.locked?'🔒':'🔓'}</div><div class="kbtn ${i.kit?'on':''}" data-kit="1" data-uid="${esc(i.uid)}" data-name="${esc(i.name)}" title="${i.kit?'Clothing kit is on: click to take it off':'Run the clothing kit (stocking shader + EZStocking) on this piece'}">${i.kit?'K ✓':'+K'}</div></div>`).join('');
+  ${i.locked?'<span class="lockb">🔒 LOCKED</span>':''}<div class="rm" ${i.locked?'style="opacity:.45"':''} data-wrm="1" data-locked="${i.locked?1:0}" data-uid="${esc(i.uid)}" data-ref="${esc(i.ref)}" data-name="${esc(i.name)}">✕ Remove</div><div class="fxrow"><div class="fxb" data-rip="1" data-name="${esc(i.name)}" data-locked="${i.locked?1:0}" title="${i.locked?'Locked: unlock it to rip':i.rippable?'Rip this piece (ClothingRipper)':'No cloth simulation seen for this piece yet; try anyway'}" ${i.locked?'style="opacity:.45"':''}>✂</div><input type="range" class="dsl" data-dsl="1" data-name="${esc(i.name)}" min="0" max="100" value="${Math.round((i.dv||0)*100)}" title="Dissolve this piece (ClothingDissolve)"><span class="dpc">${Math.round((i.dv||0)*100)}%</span></div><div class="ibtn" data-lk="${i.locked?0:1}" data-uid="${esc(i.uid)}" title="${i.locked?'Unlock':'Lock so nothing can take it off'}">${i.locked?'🔒':'🔓'}</div><div class="kbtn ${i.kit?'on':''}" data-kit="1" data-uid="${esc(i.uid)}" data-name="${esc(i.name)}" title="${i.kit?'Clothing kit is on: click to take it off':'Run the clothing kit (stocking shader + EZStocking) on this piece'}">${i.kit?'K ✓':'+K'}</div></div>`).join('');
 }
 
 /* ---------- side-by-side: worn list in the right panel ---------- */
@@ -261,7 +295,7 @@ function paintSide(){
  else if(!w.alive)h+='<div class="empty">VaM is not connected.<br>Start VaM with the Qvaro Appearance Bridge plugin.</div>';
  else if(!a)h+='<div class="empty">No female Person in the scene.</div>';
  else if(!a.items.length)h+=`<div class="empty">${esc(a.uid)} is not wearing anything.</div>`;
- else h+=a.items.map(i=>`<div class="wrow${i.locked?' lk':''}"><div class="wi">👕${i.id?`<img loading="lazy" src="/thumb?id=${i.id}" onerror="this.remove()">`:''}</div><div class="wt"><b>${esc(i.name)}</b><small>${esc(i.creator||'')}${i.license?' · '+esc(i.license):''}</small></div><button class="btn kit ${i.kit?'on':''}" data-kit="1" data-uid="${esc(i.uid)}" data-name="${esc(i.name)}" title="${i.kit?'Clothing kit is on: click to take it off':'Run the clothing kit on this piece'}">${i.kit?'K ✓':'+K'}</button><button class="btn ${i.locked?'lock':''}" data-lk="${i.locked?0:1}" data-uid="${esc(i.uid)}" title="${i.locked?'Unlock':'Lock: nothing can take it off until you unlock it'}">${i.locked?'🔒':'🔓'}</button><button class="btn red" ${i.locked?'style="opacity:.45"':''} data-wrm="1" data-locked="${i.locked?1:0}" data-uid="${esc(i.uid)}" data-ref="${esc(i.ref)}" data-name="${esc(i.name)}">✕ Remove</button></div>`).join('');
+ else h+=a.items.map(i=>`<div class="wrow${i.locked?' lk':''}"><div class="wi">👕${i.id?`<img loading="lazy" src="/thumb?id=${i.id}" onerror="this.remove()">`:''}</div><div class="wt"><b>${esc(i.name)}</b><small>${esc(i.creator||'')}${i.license?' · '+esc(i.license):''}</small><input type="range" class="dsl" data-dsl="1" data-name="${esc(i.name)}" min="0" max="100" value="${Math.round((i.dv||0)*100)}" title="Dissolve this piece (ClothingDissolve)"></div><button class="fxb" data-rip="1" data-name="${esc(i.name)}" data-locked="${i.locked?1:0}" title="Rip this piece (ClothingRipper)" ${i.locked?'style="opacity:.45"':''}>✂</button><button class="btn kit ${i.kit?'on':''}" data-kit="1" data-uid="${esc(i.uid)}" data-name="${esc(i.name)}" title="${i.kit?'Clothing kit is on: click to take it off':'Run the clothing kit on this piece'}">${i.kit?'K ✓':'+K'}</button><button class="btn ${i.locked?'lock':''}" data-lk="${i.locked?0:1}" data-uid="${esc(i.uid)}" title="${i.locked?'Unlock':'Lock: nothing can take it off until you unlock it'}">${i.locked?'🔒':'🔓'}</button><button class="btn red" ${i.locked?'style="opacity:.45"':''} data-wrm="1" data-locked="${i.locked?1:0}" data-uid="${esc(i.uid)}" data-ref="${esc(i.ref)}" data-name="${esc(i.name)}">✕ Remove</button></div>`).join('');
  const st=side.scrollTop;side.innerHTML=h;side.scrollTop=st;
  const sa=$('#satom');if(sa)sa.onchange=e=>{S.wornAtom=e.target.value;wsig='';pollWorn()};
  const sl=$('#slall');if(sl)sl.onclick=()=>lock([],true,true);const al=$('#sall');if(al)al.onclick=()=>{if(confirm('Take everything off '+(a?a.uid:'')+'?'))unequip([],'',true)};

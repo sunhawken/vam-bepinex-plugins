@@ -194,8 +194,24 @@ def kit_state():
     return {a.get('uid', ''): set(a.get('items', [])) for a in d.get('atoms', [])}
 
 
+def fx_state():
+    d = read_json(os.path.join(QDATA, 'clothing_fx_state.json')) or {}
+    return {a.get('uid', ''): a for a in d.get('atoms', [])}
+
+
+def fx_match(name, names):
+    # the plugins list a piece as 'Dress' or 'Dress (2)'; accept an exact (case-insensitive) hit or a single numbered one
+    low = name.lower()
+    for n in names:
+        if n.lower() == low:
+            return n
+    hits = [n for n in names if n.lower().startswith(low + ' (')]
+    return hits[0] if len(hits) == 1 else None
+
+
 def worn_state():
     kits = kit_state()
+    fx = fx_state()
     d = read_json(os.path.join(QDATA, 'worn_clothing.json'))
     if not d:
         return {'alive': False, 'current': '', 'atoms': [], 'age': None}
@@ -203,14 +219,22 @@ def worn_state():
     atoms = []
     for a in d.get('atoms', []):
         items = []
+        f = fx.get(a.get('uid', ''), {})
+        dis, rip = f.get('dissolve', {}) or {}, f.get('ripper', {}) or {}
+        dvals = {i.get('name', ''): float(i.get('value', 0) or 0) for i in dis.get('items', [])}
+        rnames = list(rip.get('items', []))
         for w in a.get('items', []):
+            dn = fx_match(w.get('name', ''), list(dvals))
+            rn = fx_match(w.get('name', ''), rnames)
             kit = w.get('uid', '') in kits.get(a.get('uid', ''), set())
             m = CAT.match_ref(w.get('ref', ''))
             items.append({'uid': w.get('uid', ''), 'name': w.get('name', '') or w.get('uid', ''), 'creator': w.get('creator', ''),
-                          'ref': w.get('ref', ''), 'tags': w.get('tags', ''), 'id': m['id'] if m else '', 'locked': str(w.get('locked', False)).lower() == 'true', 'kit': kit,
+                          'ref': w.get('ref', ''), 'tags': w.get('tags', ''), 'id': m['id'] if m else '', 'locked': str(w.get('locked', False)).lower() == 'true', 'kit': kit, 'dv': dvals.get(dn, 0.0) if dn else 0.0, 'rippable': rn is not None,
                           'license': m['license'] if m else ''})
         items.sort(key=lambda x: x['name'].lower())
-        atoms.append({'uid': a.get('uid', ''), 'items': items})
+        atoms.append({'uid': a.get('uid', ''), 'items': items,
+                      'fx': {'dissolve': str(dis.get('present', False)).lower() == 'true', 'dv': float(dis.get('value', 0) or 0),
+                             'ripper': str(rip.get('present', False)).lower() == 'true', 'seen': bool(f)}})
     return {'alive': age < 6, 'current': d.get('current', ''), 'atoms': atoms, 'age': round(age, 1)}
 
 
@@ -261,6 +285,37 @@ def api_kit(body):
     if not items:
         return {'ok': False, 'error': 'nothing selected'}, 400
     drop(os.path.join(QDATA, 'kit_queue'), job, {'job': job, 'atom': body.get('atom', ''), 'items': items})
+    return {'ok': True, 'job': job}, 200
+
+
+def api_fx(body):
+    action = body.get('action', '')
+    if action not in ('dissolve', 'rip', 'restore', 'ensure'):
+        return {'ok': False, 'error': 'unknown action'}, 400
+    req = {'action': action, 'atom': body.get('atom', '')}
+    if action == 'dissolve':
+        try:
+            req['value'] = max(0.0, min(1.0, float(body.get('value', 0))))
+        except (TypeError, ValueError):
+            return {'ok': False, 'error': 'bad value'}, 400
+    if body.get('item'):
+        req['item'] = str(body['item'])
+    if body.get('items'):
+        req['items'] = [str(i) for i in body['items'] if i]
+    if action == 'rip' and not req.get('item') and not req.get('items'):
+        return {'ok': False, 'error': 'nothing selected'}, 400
+    if body.get('which'):
+        req['which'] = str(body['which'])
+    job = new_job('f')
+    req['job'] = job
+    drop(os.path.join(QDATA, 'fx_queue'), job, req)
+    # tidy up the finished status files of earlier effect requests
+    try:
+        for n in os.listdir(QDATA):
+            if n.startswith('applyvam_status_f') and time.time() - os.path.getmtime(os.path.join(QDATA, n)) > 600:
+                os.remove(os.path.join(QDATA, n))
+    except OSError:
+        pass
     return {'ok': True, 'job': job}, 200
 
 
@@ -404,6 +459,8 @@ class Handler(BaseHTTPRequestHandler):
                 d, c = api_add(body)
             elif self.path == '/api/kit':
                 d, c = api_kit(body)
+            elif self.path == '/api/fx':
+                d, c = api_fx(body)
             elif self.path == '/api/lock':
                 d, c = api_lock(body)
             elif self.path == '/api/unequip':
