@@ -158,6 +158,16 @@ namespace ZeroT.ClothingKitButton
 		// <VaM>\Qvaro_Data\clothing_kit_state.json {atoms:[{uid, items:[uid of every worn item that has the whole kit]}]}   rewritten when it changes
 		// The result of a request goes to <VaM>\Qvaro_Data\applyvam_status_<job>.json, like the other Closet requests.
 		private static string QData { get { return System.IO.Path.Combine(Paths.GameRootPath, "Qvaro_Data"); } }
+
+		// The Closet app touches Qvaro_Data\closet_alive.txt while its window is open and visible. Without it (app closed / minimised) this plugin does no Closet work at all.
+		private float aliveCheck; private bool aliveCache;
+		private static bool AppAliveFile(string dir)
+		{
+			try { string p = System.IO.Path.Combine(dir, "closet_alive.txt"); return System.IO.File.Exists(p) && (DateTime.UtcNow - System.IO.File.GetLastWriteTimeUtc(p)).TotalSeconds < 8.0; }
+			catch { return false; }
+		}
+		private bool AppAlive(float now, string dir) { if (now >= aliveCheck) { aliveCheck = now + 1f; aliveCache = AppAliveFile(dir); } return aliveCache; }
+
 		private readonly HashSet<string> closetBusy = new HashSet<string>();
 
 		private static void WriteStatus(string job, string state, string message)
@@ -182,6 +192,7 @@ namespace ZeroT.ClothingKitButton
 		{
 			SuperController sc = SuperController.singleton;
 			if (sc == null || !cfgActive.Value) return;
+			if (!AppAlive(now, QData)) { nextClosetPoll = now + 1f; return; }
 			string dir = System.IO.Path.Combine(QData, "kit_queue");
 			if (System.IO.Directory.Exists(dir))
 			{
@@ -204,7 +215,7 @@ namespace ZeroT.ClothingKitButton
 			}
 			if (now >= nextKitState)
 			{
-				nextKitState = now + 1.5f;
+				nextKitState = now + 2.5f;
 				JSONClass root = new JSONClass(); JSONArray atoms = new JSONArray(); System.Text.StringBuilder sig = new System.Text.StringBuilder();
 				foreach (Atom a in sc.GetAtoms())
 				{

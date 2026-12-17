@@ -146,11 +146,21 @@ namespace ZeroT.ClosetEffects
 			return l;
 		}
 
+		// The Closet app touches Qvaro_Data\closet_alive.txt while its window is open and visible. Without it (app closed / minimised) this plugin does no Closet work at all.
+		private float aliveCheck; private bool aliveCache;
+		private static bool AppAliveFile(string dir)
+		{
+			try { string p = System.IO.Path.Combine(dir, "closet_alive.txt"); return System.IO.File.Exists(p) && (DateTime.UtcNow - System.IO.File.GetLastWriteTimeUtc(p)).TotalSeconds < 8.0; }
+			catch { return false; }
+		}
+		private bool AppAlive(float now, string dir) { if (now >= aliveCheck) { aliveCheck = now + 1f; aliveCache = AppAliveFile(dir); } return aliveCache; }
+
 		// ------------------------------------------------------------------ queue + state
 		private void Update()
 		{
 			if (!cfgActive.Value || qdata == null) return;
 			float now = Time.unscaledTime;
+			if (!AppAlive(now, qdata)) { if (now >= nextPoll) nextPoll = now + 1f; return; }
 			if (now >= nextPoll)
 			{
 				nextPoll = now + 0.3f;
@@ -158,7 +168,7 @@ namespace ZeroT.ClosetEffects
 			}
 			if (now >= nextState)
 			{
-				nextState = now + 1.2f;
+				nextState = now + 2.5f;
 				try { Publish(); } catch (Exception e) { Logger.LogWarning("Closet Effects: state: " + e.Message); }
 			}
 		}

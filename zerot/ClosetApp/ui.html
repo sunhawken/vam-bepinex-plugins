@@ -313,5 +313,12 @@ document.querySelectorAll('.tabbtn[data-tab]').forEach(b=>b.onclick=()=>{
  if(S.tab==='worn'){$('#app').classList.remove('split');wsig='';$('#grid').innerHTML='';pollWorn().then(paintWorn);$('#side').innerHTML='<div class="empty">Pieces on the current female Person.<br><br>Updates live while VaM runs.<br>Press ✕ Remove to take a piece off.</div>'}
  else{bar();reload();$('#side').innerHTML='';S.detail=null;paintSide()}
 });
-bar();reload();pollWorn().then(paintSide);paintSide();setInterval(pollWorn,500);setInterval(()=>fetch('/api/ping'),5000);fetch('/api/ping');
+bar();reload();pollWorn().then(paintSide);paintSide();(function loop(){
+ // easy on the machine: poll fast only while the window is visible and focused, slowly when visible but in the background, not at all when minimised/hidden
+ const hidden=document.visibilityState==='hidden';
+ if(!hidden)pollWorn();
+ setTimeout(loop,hidden?1500:(document.hasFocus()?500:2000));
+})();
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')pollWorn()});
+setInterval(()=>fetch('/api/ping'),5000);fetch('/api/ping');
 </script></body></html>

@@ -182,6 +182,7 @@ def read_json(path):
 
 
 def drop(folder, name, obj):
+    touch_alive()
     os.makedirs(folder, exist_ok=True)
     tmp = os.path.join(folder, name + '.tmp')
     with open(tmp, 'w', encoding='utf-8') as f:
@@ -220,7 +221,27 @@ def wrap_names(uid, name):
     return out
 
 
+_wcache = [None, None]
+
+
 def worn_state():
+    sig = []
+    for n in ('worn_clothing.json', 'clothing_kit_state.json', 'clothing_fx_state.json'):
+        try:
+            sig.append(os.stat(os.path.join(QDATA, n)).st_mtime_ns)
+        except OSError:
+            sig.append(0)
+    sig = tuple(sig)
+    if _wcache[0] == sig and _wcache[1] is not None and time.time() - _wcache[1]['_t'] < 1.0:
+        d = dict(_wcache[1]); d.pop('_t', None)
+        return d
+    d = _worn_state()
+    _wcache[0] = sig
+    _wcache[1] = dict(d, _t=time.time())
+    return d
+
+
+def _worn_state():
     kits = kit_state()
     fx = fx_state()
     d = read_json(os.path.join(QDATA, 'worn_clothing.json'))
@@ -446,6 +467,7 @@ class Handler(BaseHTTPRequestHandler):
                 d, c = api_item(q)
                 return self._send(c, d)
             if u.path == '/api/worn':
+                touch_alive()
                 return self._send(200, worn_state())
             if u.path == '/api/job':
                 job = re.sub(r'[^A-Za-z0-9_-]', '', q.get('job', [''])[0])
@@ -510,6 +532,33 @@ def window(url):
                              '--no-first-run', '--disable-features=Translate'])
 
 
+def go_easy():
+    """Keep the app out of the game's way: below-normal priority (child WebView2 processes inherit it) and no GPU for the page."""
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), 0x00004000)  # BELOW_NORMAL_PRIORITY_CLASS
+    except Exception:
+        pass
+    os.environ.setdefault('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS', '--disable-gpu --disable-gpu-compositing --disable-features=Translate')
+
+
+_alive = [0.0]
+
+
+def touch_alive():
+    """The game plugins only do Closet work while this file is fresh (the window is open and visible)."""
+    now = time.time()
+    if now - _alive[0] < 1.0:
+        return
+    _alive[0] = now
+    try:
+        os.makedirs(QDATA, exist_ok=True)
+        with open(os.path.join(QDATA, 'closet_alive.txt'), 'w') as f:
+            f.write(str(int(now)))
+    except OSError:
+        pass
+
+
 def native_window(url):
     """Own window (WebView2) instead of an Edge --app window, so it has its own taskbar identity. Returns False if that is not possible."""
     try:
@@ -528,6 +577,7 @@ def native_window(url):
 
 
 def main():
+    go_easy()
     url = 'http://127.0.0.1:%d/' % PORT
     try:
         srv = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)

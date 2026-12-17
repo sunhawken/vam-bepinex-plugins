@@ -71,6 +71,15 @@ namespace ZeroT.QvaroAppearanceBridge
 			Logger.LogInfo("Qvaro Appearance Bridge: listening in " + queueDir);
 		}
 
+		// The Closet app touches Qvaro_Data\closet_alive.txt while its window is open and visible. Without it (app closed / minimised) this plugin does no Closet work at all.
+		private float aliveCheck; private bool aliveCache;
+		private static bool AppAliveFile(string dir)
+		{
+			try { string p = System.IO.Path.Combine(dir, "closet_alive.txt"); return System.IO.File.Exists(p) && (DateTime.UtcNow - System.IO.File.GetLastWriteTimeUtc(p)).TotalSeconds < 8.0; }
+			catch { return false; }
+		}
+		private bool AppAlive(float now, string dir) { if (now >= aliveCheck) { aliveCheck = now + 1f; aliveCache = AppAliveFile(dir); } return aliveCache; }
+
 		private void Update()
 		{
 			if (!cfgActive.Value || queueDir == null) return;
@@ -78,8 +87,9 @@ namespace ZeroT.QvaroAppearanceBridge
 			if (now >= nextSelectionCheck) { nextSelectionCheck = now + 0.4f; TrackSelection(); }
 			if (now >= nextWorn)
 			{
-				nextWorn = now + 0.4f;
-				try { PollCloset(); EnforceLocks(); PublishWorn(now); }
+				bool app = AppAlive(now, System.IO.Path.GetDirectoryName(wornPath ?? queueDir.TrimEnd('\\', '/')));
+				nextWorn = now + (app ? 0.4f : 1.5f);
+				try { if (app) PollCloset(); EnforceLocks(); if (app) PublishWorn(now); }
 				catch (Exception e) { if (now >= nextWornWarn) { nextWornWarn = now + 30f; Logger.LogWarning("Qvaro Appearance Bridge: worn-clothing sync: " + e.Message); } }
 			}
 			if (busy || now < nextPoll) return;
