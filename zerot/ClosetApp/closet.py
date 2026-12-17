@@ -209,6 +209,17 @@ def fx_match(name, names):
     return hits[0] if len(hits) == 1 else None
 
 
+def wrap_names(uid, name):
+    # ClothingDissolve lists pieces as '<creator folder>:<file name>'
+    p = uid.split(':/', 1)[-1].split('/')
+    out = [name]
+    if 'Clothing' in p:
+        i = p.index('Clothing')
+        if i + 2 < len(p) - 1:
+            out.append(p[i + 2] + ':' + os.path.splitext(p[-1])[0])
+    return out
+
+
 def worn_state():
     kits = kit_state()
     fx = fx_state()
@@ -224,7 +235,11 @@ def worn_state():
         dvals = {i.get('name', ''): float(i.get('value', 0) or 0) for i in dis.get('items', [])}
         rnames = list(rip.get('items', []))
         for w in a.get('items', []):
-            dn = fx_match(w.get('name', ''), list(dvals))
+            dn = None
+            for cand in wrap_names(w.get('uid', ''), w.get('name', '')):
+                dn = fx_match(cand, list(dvals))
+                if dn:
+                    break
             rn = fx_match(w.get('name', ''), rnames)
             kit = w.get('uid', '') in kits.get(a.get('uid', ''), set())
             m = CAT.match_ref(w.get('ref', ''))

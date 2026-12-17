@@ -93,6 +93,31 @@ namespace ZeroT.ClosetEffects
 			return n == 1 ? hit : null;
 		}
 
+		private static string Norm(string s) { StringBuilder b = new StringBuilder(); if (s != null) foreach (char c in s) if (char.IsLetterOrDigit(c)) b.Append(char.ToLowerInvariant(c)); return b.ToString(); }
+
+		// ClothingDissolve names a piece "<creator folder>:<file name>" (e.g. "Isaaccccc:FishnetDress"), not by its display name
+		private static string DissolveMatch(IList<string> choices, DAZClothingItem it)
+		{
+			if (choices == null || it == null) return null;
+			string direct = MatchName(choices, it.displayName);
+			if (direct != null) return direct;
+			string uid = it.uid ?? ""; int i = uid.IndexOf(":/"); string path = i >= 0 ? uid.Substring(i + 2) : uid;
+			string[] seg = path.Split('/'); string file = seg.Length > 0 ? System.IO.Path.GetFileNameWithoutExtension(seg[seg.Length - 1]) : "";
+			int ci = Array.IndexOf(seg, "Clothing"); string creator = ci >= 0 && ci + 2 < seg.Length - 1 ? seg[ci + 2] : "";
+			if (creator.Length > 0 && file.Length > 0) foreach (string c in choices) if (string.Equals(c, creator + ":" + file, StringComparison.OrdinalIgnoreCase)) return c;
+			string hit = null; int n = 0, hn = 0; string nf = Norm(file), nd = Norm(it.displayName);
+			foreach (string c in choices)
+			{
+				if (c == null) continue;
+				string tail = c.Substring(c.LastIndexOf(':') + 1), nt = Norm(tail);
+				if (nt.Length > 0 && (nt == nf || nt == nd)) { hit = c; n++; }
+			}
+			if (n == 1) return hit;
+			hit = null;
+			foreach (string c in choices) { string nt = Norm(c.Substring(c.LastIndexOf(':') + 1)); if (nt.Length >= 4 && (nt == nf || nt == nd)) { hit = c; hn++; } }
+			return hn == 1 ? hit : null;
+		}
+
 		private static List<string> Choices(JSONStorableStringChooser ch) { return ch == null || ch.choices == null ? new List<string>() : new List<string>(ch.choices); }
 
 		// pieces the Closet marks as locked (the bridge writes them into worn_clothing.json)
@@ -283,13 +308,13 @@ namespace ZeroT.ClosetEffects
 				yield break;
 			}
 			// one worn piece: the plugin's own per-item value
-			bool isWorn = false; foreach (DAZClothingItem w in Worn(cs)) if (string.Equals(w.displayName, item, StringComparison.OrdinalIgnoreCase)) { isWorn = true; break; }
-			if (!isWorn) { Status(job, "error", "'" + item + "' is not worn by " + atom.uid); yield break; }
+			DAZClothingItem wornItem = null; foreach (DAZClothingItem w in Worn(cs)) if (string.Equals(w.displayName, item, StringComparison.OrdinalIgnoreCase)) { wornItem = w; break; }
+			if (wornItem == null) { Status(job, "error", "'" + item + "' is not worn by " + atom.uid); yield break; }
 			JSONStorableStringChooser sel = Field(d, "itemSel") as JSONStorableStringChooser;
 			JSONStorableBool own = Field(d, "itemOwnUI") as JSONStorableBool;
 			if (sel == null || own == null) { Status(job, "error", "this ClothingDissolve version has no per-piece control; use the all-pieces slider"); yield break; }
-			string choice = MatchName(Choices(sel), item);
-			if (choice == null) { Status(job, "error", "ClothingDissolve has not picked up '" + item + "' yet (wait a moment after putting it on)"); yield break; }
+			string choice = DissolveMatch(Choices(sel), wornItem);
+			if (choice == null) { Status(job, "error", "ClothingDissolve (knows: " + string.Join(", ", Choices(sel).ToArray()) + ") has not picked up '" + item + "' yet (wait a moment after putting it on)"); yield break; }
 			string previous = sel.val;
 			sel.val = choice;
 			yield return null;
@@ -336,6 +361,7 @@ namespace ZeroT.ClosetEffects
 				if (!isWorn) { notes.Add(name + ": not worn"); continue; }
 				if (locked.Contains(name)) { notes.Add(name + ": locked"); continue; }
 				string choice = MatchName(Choices(ch), name);
+				if (choice == null) { DAZClothingItem wi = null; foreach (DAZClothingItem w in worn) if (string.Equals(w.displayName, name, StringComparison.OrdinalIgnoreCase)) { wi = w; break; } choice = DissolveMatch(Choices(ch), wi); }
 				if (choice == null) { notes.Add(name + ": no cloth simulation, nothing to rip"); continue; }
 				Status(job, "running", "Ripping '" + choice + "'...");
 				ch.val = choice;
