@@ -11,7 +11,8 @@ html,body{height:100%;background:var(--bg);color:var(--txt);font:14px "Segoe UI"
 .tabbtn small{font-size:10px;color:var(--mut)}
 .tabbtn:hover{background:#2a2a2f}.tabbtn.on{background:#f3f3f5;color:#111}.tabbtn.on small{color:#444}
 .badge{position:absolute;top:2px;right:0;min-width:18px;height:18px;border-radius:9px;background:var(--green);color:#041;font-size:11px;font-weight:700;display:none;align-items:center;justify-content:center;padding:0 4px}
-#dot{margin-top:auto;width:14px;height:14px;border-radius:50%;background:#777;box-shadow:0 0 0 3px #2a2a2e}
+#splitbtn{margin-top:auto}
+#dot{margin-top:14px;width:14px;height:14px;border-radius:50%;background:#777;box-shadow:0 0 0 3px #2a2a2e}
 #dot.live{background:var(--green)}#dot.dead{background:var(--red)}
 #top{grid-column:2;grid-row:1;display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--bar);border-bottom:1px solid #101012;min-width:0}
 .seg{display:flex;background:#1a1a1d;border-radius:6px;overflow:hidden;border:1px solid var(--line)}
@@ -44,6 +45,7 @@ select.btn{padding:0 8px}
 .rm{background:#4a1a24;border-color:var(--red);color:#ffd0d8;width:auto;padding:0 10px;font-weight:700}.rm:hover{background:var(--red)}
 .ibtn{position:absolute;left:6px;bottom:30px;width:32px;height:32px;border-radius:6px;background:#0e0e10;border:1px solid #fff;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:15px}
 .ibtn:hover{background:#2c2c31}
+#app.split{grid-template-columns:64px minmax(0,1fr) clamp(340px,40vw,620px)}
 #side{grid-column:3;grid-row:1/3;min-width:0;overflow-y:auto;background:var(--bar);border-left:1px solid #101012;padding:12px 14px}
 .empty{color:var(--mut);text-align:center;padding:60px 10px;font-size:16px}
 #prev{width:100%;aspect-ratio:1/1.05;background:#0f0f11 center/cover;border-radius:6px;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:60px;color:#333}
@@ -56,6 +58,13 @@ select.btn{padding:0 8px}
 .sub{margin:14px 0 6px;color:var(--mut);font-weight:600;text-align:center;letter-spacing:.5px}
 .other{padding:6px 8px;border-radius:5px;cursor:pointer;display:flex;justify-content:space-between;gap:8px}.other:hover{background:#2c2c31}.other small{color:var(--mut)}
 .act{display:flex;gap:8px;margin-top:10px}.act .btn{flex:1}
+.wrow{display:flex;align-items:center;gap:10px;padding:6px;margin:4px 0;background:var(--card);border:1px solid #2f4a3a;border-left:4px solid var(--green);border-radius:6px}
+.wrow .wi{width:56px;height:56px;border-radius:4px;background:#0f0f11 center/cover;flex:none;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;color:#444;font-size:22px}
+.wrow .wi img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.wrow .wt{flex:1;min-width:0}.wrow .wt b{display:block;font-weight:600;word-break:break-word}.wrow .wt small{color:var(--mut)}
+.wrow .btn{height:34px;padding:0 10px}
+.whead{display:flex;align-items:center;gap:8px;margin-bottom:8px;position:sticky;top:-12px;background:var(--bar);padding:8px 0;z-index:2}
+.whead .t{font-weight:700;font-size:16px;flex:1}
 #toasts{position:fixed;right:12px;bottom:12px;display:flex;flex-direction:column;gap:8px;z-index:9;max-width:440px}
 .toast{background:#202024;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:6px;padding:10px 12px;box-shadow:0 4px 16px #0008;animation:in .15s}
 .toast.ok{border-left-color:var(--green)}.toast.err{border-left-color:var(--red)}
@@ -69,6 +78,7 @@ select.btn{padding:0 8px}
  <div class="tabbtn on" data-tab="items" title="Clothing"><svg viewBox="0 0 24 24"><path d="M8 3 3 6l2 4 3-1v12h8V9l3 1 2-4-5-3a4 4 0 0 1-8 0z"/></svg><small>Clothes</small></div>
  <div class="tabbtn" data-tab="presets" title="Clothing presets"><svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></svg><small>Presets</small></div>
  <div class="tabbtn" data-tab="worn" title="Currently worn (live)"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.2"/><path d="M12 7.5v3.5M5 20l7-9 7 9z"/></svg><small>Worn</small><div class="badge" id="wbadge">0</div></div>
+ <div class="tabbtn" id="splitbtn" title="Side by side: clothes on the left, worn on the right"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg><small>Split</small></div>
  <div id="dot" title="VaM connection"></div>
 </div>
 <div id="top"></div>
@@ -77,7 +87,7 @@ select.btn{padding:0 8px}
 </div><div id="toasts"></div>
 <script>
 const $=s=>document.querySelector(s);
-const S={tab:'items',gender:'Female',q:'',sort:'date',desc:true,enabled:false,items:[],total:0,loading:false,sel:new Set(),last:null,detail:null,worn:null,wornAtom:'',err:''};
+const S={tab:'items',gender:'Female',q:'',sort:'date',desc:true,enabled:false,items:[],total:0,loading:false,sel:new Set(),last:null,detail:null,worn:null,wornAtom:'',err:'',split:localStorage.getItem('closetSplit')==='1'};
 const LIC=l=>{l=(l||'').toUpperCase();return l.startsWith('PC')?'pc':(l.includes('NC')||l.includes('ND'))?'nc':l.startsWith('CC BY')?'by':'q'};
 const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 function toast(msg,kind,ms){const t=document.createElement('div');t.className='toast '+(kind||'');t.textContent=msg;$('#toasts').appendChild(t);setTimeout(()=>t.remove(),ms||6000);return t}
@@ -142,6 +152,7 @@ $('#grid').addEventListener('click',e=>{
 
 /* ---------- detail ---------- */
 async function show(id){
+ if(S.split&&S.tab!=='worn')return;
  const d=await api('/api/item?id='+id);if(d.error){return}
  S.detail=d;const side=$('#side');
  side.innerHTML=`<div id="prev">👕<img src="/thumb?id=${d.id}" onerror="this.remove()"></div><div class="ttl">${esc(d.title)}</div>
@@ -192,7 +203,7 @@ async function pollWorn(){
  $('#dot').className=w.alive?'live':'dead';$('#dot').title=w.alive?'VaM connected':'VaM not connected';
  const sig=JSON.stringify([w.alive,S.wornAtom,w.atoms.map(x=>[x.uid,x.items.map(i=>i.uid)])]);
  if(sig!==wsig){wsig=sig;const had=new Set(S.items.filter(i=>i.worn).map(i=>i.id));
-  if(S.tab==='worn')paintWorn();else refreshFlags()}
+  if(S.tab==='worn')paintWorn();else{refreshFlags();paintSide()}}
 }
 async function refreshFlags(){ // keep the WORN marks on the list right without reloading it
  const a=curAtom();const uids=new Set(a?a.items.map(i=>i.uid):[]);let ch=false;
@@ -217,12 +228,34 @@ function paintWorn(){
   <div class="rm" data-wrm="1" data-uid="${esc(i.uid)}" data-ref="${esc(i.ref)}" data-name="${esc(i.name)}">✕ Remove</div></div>`).join('');
 }
 
+/* ---------- side-by-side: worn list in the right panel ---------- */
+function splitOn(){return S.split&&S.tab!=='worn'}
+function paintSide(){
+ $('#app').classList.toggle('split',splitOn());$('#splitbtn').classList.toggle('on',S.split);
+ if(!splitOn())return;
+ const side=$('#side'),w=S.worn,a=curAtom();
+ let h='<div class="whead"><span class="t">Worn now</span>';
+ if(w&&w.atoms.length)h+=`<select class="btn" id="satom">${w.atoms.map(x=>`<option ${x.uid===S.wornAtom?'selected':''}>${esc(x.uid)}</option>`).join('')}</select>`;
+ h+=`<span style="color:var(--mut)">${w&&w.alive?'● live':'○ not connected'}</span><button class="btn red" id="sall" ${a&&a.items.length?'':'disabled'}>✕ All</button></div>`;
+ if(!w)h+='<div class="empty">…</div>';
+ else if(!w.alive)h+='<div class="empty">VaM is not connected.<br>Start VaM with the Qvaro Appearance Bridge plugin.</div>';
+ else if(!a)h+='<div class="empty">No female Person in the scene.</div>';
+ else if(!a.items.length)h+=`<div class="empty">${esc(a.uid)} is not wearing anything.</div>`;
+ else h+=a.items.map(i=>`<div class="wrow"><div class="wi">👕${i.id?`<img loading="lazy" src="/thumb?id=${i.id}" onerror="this.remove()">`:''}</div><div class="wt"><b>${esc(i.name)}</b><small>${esc(i.creator||'')}${i.license?' · '+esc(i.license):''}</small></div><button class="btn red" data-wrm="1" data-uid="${esc(i.uid)}" data-ref="${esc(i.ref)}" data-name="${esc(i.name)}">✕ Remove</button></div>`).join('');
+ const st=side.scrollTop;side.innerHTML=h;side.scrollTop=st;
+ const sa=$('#satom');if(sa)sa.onchange=e=>{S.wornAtom=e.target.value;wsig='';pollWorn()};
+ const al=$('#sall');if(al)al.onclick=()=>{if(confirm('Take everything off '+(a?a.uid:'')+'?'))unequip([],'',true)};
+}
+$('#side').addEventListener('click',e=>{const w=e.target.closest('[data-wrm]');if(w)unequip([{uid:w.dataset.uid,ref:w.dataset.ref}],w.dataset.name)});
+$('#splitbtn').onclick=()=>{S.split=!S.split;localStorage.setItem('closetSplit',S.split?'1':'0');
+ if(S.split&&S.tab!=='worn')paintSide();else{$('#app').classList.remove('split');if(S.tab!=='worn'&&S.detail)show(S.detail.id);else if(S.tab!=='worn')$('#side').innerHTML=''}$('#splitbtn').classList.toggle('on',S.split)};
+
 /* ---------- tabs ---------- */
-document.querySelectorAll('.tabbtn').forEach(b=>b.onclick=()=>{
- document.querySelectorAll('.tabbtn').forEach(x=>x.classList.toggle('on',x===b));
+document.querySelectorAll('.tabbtn[data-tab]').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('.tabbtn[data-tab]').forEach(x=>x.classList.toggle('on',x===b));
  S.tab=b.dataset.tab;S.sel.clear();S.detail=null;
- if(S.tab==='worn'){wsig='';$('#grid').innerHTML='';pollWorn().then(paintWorn);$('#side').innerHTML='<div class="empty">Pieces on the current female Person.<br><br>Updates live while VaM runs.<br>Press ✕ Remove to take a piece off.</div>'}
- else{bar();reload()}
+ if(S.tab==='worn'){$('#app').classList.remove('split');wsig='';$('#grid').innerHTML='';pollWorn().then(paintWorn);$('#side').innerHTML='<div class="empty">Pieces on the current female Person.<br><br>Updates live while VaM runs.<br>Press ✕ Remove to take a piece off.</div>'}
+ else{bar();reload();$('#side').innerHTML='';S.detail=null;paintSide()}
 });
-bar();reload();pollWorn();setInterval(pollWorn,500);setInterval(()=>fetch('/api/ping'),5000);fetch('/api/ping');
+bar();reload();pollWorn().then(paintSide);paintSide();setInterval(pollWorn,500);setInterval(()=>fetch('/api/ping'),5000);fetch('/api/ping');
 </script></body></html>
