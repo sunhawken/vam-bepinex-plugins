@@ -28,7 +28,9 @@ namespace ZeroT.QvaroAppearanceBridge
 		private ConfigEntry<int> cfgLoopRounds;
 		private ConfigEntry<string> cfgFile, cfgGrid, cfgButton;
 
-		private string vamRoot, queueDir;
+		private string vamRoot, queueDir, closetDir, wornPath;
+		private float nextWorn, lastWornWrite, nextWornWarn;
+		private string lastWornSig = "";
 		private float nextPoll, nextSelectionCheck;
 		private bool busy;
 		private string lastFemaleUid = "";
@@ -57,6 +59,9 @@ namespace ZeroT.QvaroAppearanceBridge
 				vamRoot = Directory.GetParent(Application.dataPath).FullName;
 				queueDir = Path.Combine(Path.Combine(vamRoot, "Qvaro_Data"), "applyvam_queue");
 				Directory.CreateDirectory(queueDir);
+				closetDir = Path.Combine(Path.Combine(vamRoot, "Qvaro_Data"), "closet_queue");
+				Directory.CreateDirectory(closetDir);
+				wornPath = Path.Combine(Path.Combine(vamRoot, "Qvaro_Data"), "worn_clothing.json");
 			}
 			catch (Exception e) { Logger.LogWarning("Qvaro Appearance Bridge: cannot prepare the request folder: " + e.Message); cfgActive.Value = false; }
 			Logger.LogInfo("Qvaro Appearance Bridge: listening in " + queueDir);
@@ -67,6 +72,12 @@ namespace ZeroT.QvaroAppearanceBridge
 			if (!cfgActive.Value || queueDir == null) return;
 			float now = Time.unscaledTime;
 			if (now >= nextSelectionCheck) { nextSelectionCheck = now + 0.4f; TrackSelection(); }
+			if (now >= nextWorn)
+			{
+				nextWorn = now + 0.4f;
+				try { PollCloset(); PublishWorn(now); }
+				catch (Exception e) { if (now >= nextWornWarn) { nextWornWarn = now + 30f; Logger.LogWarning("Qvaro Appearance Bridge: worn-clothing sync: " + e.Message); } }
+			}
 			if (busy || now < nextPoll) return;
 			nextPoll = now + Mathf.Max(0.1f, cfgPoll.Value);
 			try
@@ -95,6 +106,118 @@ namespace ZeroT.QvaroAppearanceBridge
 		}
 
 		private static void TryDelete(string f) { try { File.Delete(f); } catch { } }
+
+		// ------------------------------------------------------------------ "Closet" app: what every female Person wears right now, and taking pieces off
+		// Qvaro_Data\worn_clothing.json is rewritten whenever the worn set of any female Person changes (and every 2 s as a heartbeat, so the app can tell that
+		// VaM is alive). Requests to take clothing off arrive in Qvaro_Data\closet_queue\<job>.json, independent of the (slow) send-to-VaM queue.
+		private void PublishWorn(float now)
+		{
+			if (wornPath == null) return;
+			SuperController sc = SuperController.singleton;
+			if (sc == null) return;
+			string why;
+			Atom cur = null;
+			try { cur = PickTarget("", out why); } catch { }
+			JSONClass root = new JSONClass();
+			root["current"] = cur == null ? "" : cur.uid;
+			JSONArray atoms = new JSONArray();
+			StringBuilder sig = new StringBuilder(root["current"].Value);
+			foreach (Atom a in sc.GetAtoms())
+			{
+				if (!IsFemale(a)) continue;
+				DAZCharacterSelector sel = a.GetStorableByID("geometry") as DAZCharacterSelector;
+				if (sel == null || sel.clothingItems == null) continue;
+				JSONClass aj = new JSONClass(); aj["uid"] = a.uid;
+				JSONArray items = new JSONArray();
+				sig.Append('|').Append(a.uid);
+				foreach (DAZClothingItem it in sel.clothingItems)
+				{
+					if (it == null || !it.active) continue;
+					JSONClass ij = new JSONClass();
+					ij["uid"] = it.uid ?? ""; ij["name"] = it.displayName ?? ""; ij["creator"] = it.creatorName ?? "";
+					ij["ref"] = it.dynamicRuntimeLoadPath ?? ""; ij["tags"] = it.tags ?? "";
+					items.Add(ij);
+					sig.Append(';').Append(it.uid);
+				}
+				aj.Add("items", items);
+				atoms.Add(aj);
+			}
+			root.Add("atoms", atoms);
+			string s = sig.ToString();
+			if (s == lastWornSig && now - lastWornWrite < 2f) return;
+			lastWornSig = s; lastWornWrite = now;
+			root["time"].AsDouble = (DateTime.UtcNow - new DateTime(1970, 1, 1)).TotalSeconds;
+			string tmp = wornPath + ".tmp";
+			File.WriteAllText(tmp, root.ToString(), new UTF8Encoding(false));
+			File.Copy(tmp, wornPath, true);
+			TryDelete(tmp);
+		}
+
+		private void PollCloset()
+		{
+			if (closetDir == null) return;
+			string[] files = Directory.GetFiles(closetDir, "*.json");
+			if (files.Length == 0) return;
+			Array.Sort(files, StringComparer.Ordinal);
+			int handled = 0;
+			foreach (string file in files)
+			{
+				if (handled++ >= 5) break;
+				string text;
+				try { text = File.ReadAllText(file); } catch { continue; }
+				JSONNode req;
+				try { req = JSON.Parse(text); } catch { req = null; }
+				double age = (DateTime.UtcNow - File.GetLastWriteTimeUtc(file)).TotalSeconds;
+				if (req == null) { if (age > 5) TryDelete(file); continue; }
+				TryDelete(file);
+				string job = req["job"].Value.Length == 0 ? "closet" : req["job"].Value;
+				foreach (char ch in Path.GetInvalidFileNameChars()) job = job.Replace(ch, '_');
+				if (age > 60) { Status(job, "error", "the request was older than 60 s, so it was dropped"); continue; }
+				try
+				{
+					if (req["kind"].Value == "unequip") Unequip(job, req);
+					else Status(job, "error", "unknown closet request '" + req["kind"].Value + "'");
+				}
+				catch (Exception e) { Status(job, "error", e.Message); }
+			}
+			lastWornSig = "";
+		}
+
+		private void Unequip(string job, JSONNode req)
+		{
+			string why;
+			Atom atom = PickTarget(req["atom"].Value, out why);
+			if (atom == null) { Status(job, "error", why); return; }
+			DAZCharacterSelector sel = atom.GetStorableByID("geometry") as DAZCharacterSelector;
+			if (sel == null || sel.clothingItems == null) { Status(job, "error", "'" + atom.uid + "' has no clothing selector"); return; }
+			List<DAZClothingItem> targets = new List<DAZClothingItem>();
+			if (req["all"].AsBool) { foreach (DAZClothingItem it in sel.clothingItems) if (it != null && it.active) targets.Add(it); }
+			else if (req["items"] != null)
+			{
+				foreach (JSONNode n in req["items"].AsArray)
+				{
+					string uid = n["uid"].Value, rf = n["ref"].Value;
+					DAZClothingItem hit = null;
+					foreach (DAZClothingItem it in sel.clothingItems)
+					{
+						if (it == null || !it.active) continue;
+						if (uid.Length > 0 && it.uid == uid) { hit = it; break; }
+						if (hit == null && rf.Length > 0 && SamePath(it.dynamicRuntimeLoadPath, rf)) hit = it;
+					}
+					if (hit != null && !targets.Contains(hit)) targets.Add(hit);
+				}
+			}
+			int off = 0; List<string> bad = new List<string>();
+			foreach (DAZClothingItem it in targets)
+			{
+				try { sel.SetActiveClothingItem(it, false); } catch (Exception e) { bad.Add(it.displayName + ": " + (e.InnerException ?? e).Message); continue; }
+				if (it.active) bad.Add(it.displayName + " is still on"); else off++;
+			}
+			if (targets.Count == 0) Status(job, "error", "nothing to take off: " + atom.uid + " is not wearing that (anymore)");
+			else if (bad.Count > 0) Status(job, off > 0 ? "done" : "error", off + " of " + targets.Count + " taken off " + atom.uid + "; failed: " + string.Join("; ", bad.ToArray()));
+			else Status(job, "done", off + " piece(s) taken off " + atom.uid);
+			Logger.LogInfo("Qvaro Appearance Bridge: unequip on " + atom.uid + ": " + off + "/" + targets.Count);
+		}
 
 		// ------------------------------------------------------------------ people
 		private static bool IsFemale(Atom a)

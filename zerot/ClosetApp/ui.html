@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>VaM Closet</title>
+<style>
+:root{--bg:#17171a;--bar:#232327;--rail:#1c1c1f;--card:#26262a;--line:#34343a;--txt:#e7e7ea;--mut:#8d8d96;--blue:#2c6bf0;--green:#25b866;--red:#e0405a;--pink:#ff3d8b}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:var(--bg);color:var(--txt);font:14px "Segoe UI",system-ui,sans-serif;overflow:hidden;user-select:none}
+#app{display:grid;grid-template-columns:64px minmax(0,1fr) clamp(300px,32vw,470px);grid-template-rows:56px 1fr;height:100%}
+#rail{grid-row:1/3;background:var(--rail);display:flex;flex-direction:column;align-items:center;gap:10px;padding:10px 0;border-right:1px solid #101012}
+.tabbtn{width:48px;height:56px;border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;color:#c9c9d1;position:relative;gap:3px}
+.tabbtn svg{width:26px;height:26px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tabbtn small{font-size:10px;color:var(--mut)}
+.tabbtn:hover{background:#2a2a2f}.tabbtn.on{background:#f3f3f5;color:#111}.tabbtn.on small{color:#444}
+.badge{position:absolute;top:2px;right:0;min-width:18px;height:18px;border-radius:9px;background:var(--green);color:#041;font-size:11px;font-weight:700;display:none;align-items:center;justify-content:center;padding:0 4px}
+#dot{margin-top:auto;width:14px;height:14px;border-radius:50%;background:#777;box-shadow:0 0 0 3px #2a2a2e}
+#dot.live{background:var(--green)}#dot.dead{background:var(--red)}
+#top{grid-column:2;grid-row:1;display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--bar);border-bottom:1px solid #101012;min-width:0}
+.seg{display:flex;background:#1a1a1d;border-radius:6px;overflow:hidden;border:1px solid var(--line)}
+.seg div{padding:7px 12px;cursor:pointer;font-weight:600}.seg div.on{background:#f3f3f5;color:#111}
+.cnt{padding:7px 12px;background:#1a1a1d;border:1px solid var(--line);border-radius:6px;font-weight:600}
+#q{flex:1;min-width:120px;height:38px;background:#1a1a1d;border:1px solid var(--line);border-radius:6px;color:var(--txt);padding:0 12px;font:inherit;user-select:text;outline:none}
+#q:focus{border-color:var(--blue)}
+.btn{height:38px;padding:0 14px;border-radius:6px;border:1px solid var(--line);background:#1a1a1d;color:var(--txt);cursor:pointer;font:inherit;font-weight:600;white-space:nowrap}
+.btn:hover{background:#2c2c31}.btn.on{background:#173d26;border-color:var(--green);color:#9df0c1}
+.btn.pink{background:var(--pink);border-color:var(--pink);color:#fff}.btn.pink:hover{filter:brightness(1.1)}
+.btn.red{background:#4a1a24;border-color:var(--red);color:#ffb3c0}.btn.red:hover{background:#6b2231}
+select.btn{padding:0 8px}
+#main{grid-column:2;grid-row:2;min-width:0;overflow-y:auto;padding:8px;background:var(--bg)}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,1fr));gap:6px}
+.card{position:relative;background:var(--card);border:2px solid transparent;border-radius:5px;overflow:hidden;cursor:pointer;display:flex;flex-direction:column}
+.card:hover{border-color:#4a4a54}
+.card.sel{border-color:var(--blue)}
+.card.worn{border-color:var(--green)}
+.card .im{position:relative;aspect-ratio:1/1.1;background:#0f0f11 center/cover no-repeat;display:flex;align-items:center;justify-content:center;color:#444;font-size:34px}
+.card .im img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.lic{position:absolute;top:0;left:0;padding:1px 6px;font-size:11px;font-weight:600;border-bottom-right-radius:5px;background:#555;color:#fff}
+.lic.by{background:#1d5a2e}.lic.nc{background:#6b4511}.lic.pc{background:#7a1a22}.lic.q{background:#444}
+.cre{position:absolute;right:0;bottom:0;padding:1px 8px;font-style:italic;font-size:12px;background:#2a2a8a;color:#fff;border-top-left-radius:5px;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wornbadge{position:absolute;left:0;bottom:0;padding:1px 8px;background:var(--green);color:#03210f;font-weight:700;font-size:11px;border-top-right-radius:5px}
+.nm{padding:6px 6px;text-align:center;font-weight:600;min-height:44px;display:flex;align-items:center;justify-content:center;line-height:1.15;word-break:break-word;background:repeating-linear-gradient(135deg,#2d2d31 0 8px,#232326 8px 16px)}
+.card.sel .nm{background:repeating-linear-gradient(135deg,#2b66e8 0 8px,#1f55c9 8px 16px)}
+.card.worn .nm{background:repeating-linear-gradient(135deg,#1f6b42 0 8px,#18573a 8px 16px)}
+.go,.rm{position:absolute;right:6px;bottom:66px;width:32px;height:32px;border-radius:6px;background:#0e0e10;border:1px solid #fff;color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;cursor:pointer}
+.go:hover{background:var(--pink);border-color:var(--pink)}
+.rm{background:#4a1a24;border-color:var(--red);color:#ffd0d8;width:auto;padding:0 10px;font-weight:700}.rm:hover{background:var(--red)}
+.ibtn{position:absolute;left:6px;bottom:30px;width:32px;height:32px;border-radius:6px;background:#0e0e10;border:1px solid #fff;color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;font-size:15px}
+.ibtn:hover{background:#2c2c31}
+#side{grid-column:3;grid-row:1/3;min-width:0;overflow-y:auto;background:var(--bar);border-left:1px solid #101012;padding:12px 14px}
+.empty{color:var(--mut);text-align:center;padding:60px 10px;font-size:16px}
+#prev{width:100%;aspect-ratio:1/1.05;background:#0f0f11 center/cover;border-radius:6px;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center;font-size:60px;color:#333}
+#prev img{width:100%;height:100%;object-fit:cover;position:absolute;inset:0}
+.ttl{font-size:20px;font-weight:700;margin:10px 0 6px;word-break:break-word}
+.kv{display:flex;align-items:baseline;gap:8px;margin:5px 0}.kv i{font-style:normal;color:var(--mut)}
+.kv b{flex:1;border-bottom:1px dotted #555;height:1px;transform:translateY(-3px)}.kv span{font-weight:600;text-align:right;max-width:70%;word-break:break-all;user-select:text}
+.pkg{margin:10px 0;padding:8px 10px;background:repeating-linear-gradient(135deg,#2d2d31 0 8px,#232326 8px 16px);border-radius:5px;font-weight:700;display:flex;justify-content:space-between;gap:8px;word-break:break-all}
+.pkg em{font-style:normal;color:#9df0c1;white-space:nowrap}
+.sub{margin:14px 0 6px;color:var(--mut);font-weight:600;text-align:center;letter-spacing:.5px}
+.other{padding:6px 8px;border-radius:5px;cursor:pointer;display:flex;justify-content:space-between;gap:8px}.other:hover{background:#2c2c31}.other small{color:var(--mut)}
+.act{display:flex;gap:8px;margin-top:10px}.act .btn{flex:1}
+#toasts{position:fixed;right:12px;bottom:12px;display:flex;flex-direction:column;gap:8px;z-index:9;max-width:440px}
+.toast{background:#202024;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:6px;padding:10px 12px;box-shadow:0 4px 16px #0008;animation:in .15s}
+.toast.ok{border-left-color:var(--green)}.toast.err{border-left-color:var(--red)}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+#wornbar{display:flex;align-items:center;gap:10px;margin-bottom:8px;padding:8px 10px;background:var(--bar);border-radius:6px}
+#wornbar .st{color:var(--mut)}
+::-webkit-scrollbar{width:10px}::-webkit-scrollbar-thumb{background:#3a3a42;border-radius:5px}
+</style></head>
+<body><div id="app">
+<div id="rail">
+ <div class="tabbtn on" data-tab="items" title="Clothing"><svg viewBox="0 0 24 24"><path d="M8 3 3 6l2 4 3-1v12h8V9l3 1 2-4-5-3a4 4 0 0 1-8 0z"/></svg><small>Clothes</small></div>
+ <div class="tabbtn" data-tab="presets" title="Clothing presets"><svg viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M18 6l-2.5 2.5M8.5 15.5 6 18"/></svg><small>Presets</small></div>
+ <div class="tabbtn" data-tab="worn" title="Currently worn (live)"><svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="2.2"/><path d="M12 7.5v3.5M5 20l7-9 7 9z"/></svg><small>Worn</small><div class="badge" id="wbadge">0</div></div>
+ <div id="dot" title="VaM connection"></div>
+</div>
+<div id="top"></div>
+<div id="main"><div id="grid"></div><div id="more" class="empty" style="display:none"></div></div>
+<div id="side"></div>
+</div><div id="toasts"></div>
+<script>
+const $=s=>document.querySelector(s);
+const S={tab:'items',gender:'Female',q:'',sort:'date',desc:true,enabled:false,items:[],total:0,loading:false,sel:new Set(),last:null,detail:null,worn:null,wornAtom:'',err:''};
+const LIC=l=>{l=(l||'').toUpperCase();return l.startsWith('PC')?'pc':(l.includes('NC')||l.includes('ND'))?'nc':l.startsWith('CC BY')?'by':'q'};
+const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function toast(msg,kind,ms){const t=document.createElement('div');t.className='toast '+(kind||'');t.textContent=msg;$('#toasts').appendChild(t);setTimeout(()=>t.remove(),ms||6000);return t}
+async function api(path,body){const r=await fetch(path,body?{method:'POST',body:JSON.stringify(body)}:{});return r.json()}
+
+/* ---------- top bar ---------- */
+function bar(){
+ const t=$('#top'),w=S.tab==='worn';
+ t.innerHTML=(S.tab==='items'?`<div class="seg"><div data-g="Female" class="${S.gender==='Female'?'on':''}">Female</div><div data-g="Male" class="${S.gender==='Male'?'on':''}">Male</div></div>`:'')
+ +(w?`<div class="cnt" id="cnt">live</div><div style="flex:1"></div>`:`<div class="cnt" id="cnt">${S.total}</div><input id="q" placeholder="Search name, creator, tag, package" value="${esc(S.q)}">
+ <select class="btn" id="sort"><option value="date">Date</option><option value="name">Name</option><option value="creator">Creator</option><option value="size">Size</option></select>
+ <button class="btn" id="dir" title="Sort direction">${S.desc?'↓':'↑'}</button>
+ <button class="btn ${S.enabled?'on':''}" id="en" title="Only packages that are switched on">✓ On</button>
+ ${S.sel.size?`<button class="btn pink" id="sendsel">▶ Send ${S.sel.size} to VaM</button><button class="btn" id="clr">✕</button>`:''}`);
+ if(!w){$('#sort').value=S.sort;const q=$('#q');q.oninput=debounce(()=>{S.q=q.value;reload()},220);$('#dir').onclick=()=>{S.desc=!S.desc;bar();reload()};$('#sort').onchange=e=>{S.sort=e.target.value;reload()};
+  $('#en').onclick=()=>{S.enabled=!S.enabled;bar();reload()};if($('#sendsel'))$('#sendsel').onclick=()=>sendIds([...S.sel]);if($('#clr'))$('#clr').onclick=()=>{S.sel.clear();S.last=null;bar();paint()}}
+ t.querySelectorAll('[data-g]').forEach(e=>e.onclick=()=>{S.gender=e.dataset.g;S.sel.clear();bar();reload()});
+}
+function debounce(f,ms){let h;return(...a)=>{clearTimeout(h);h=setTimeout(()=>f(...a),ms)}}
+
+/* ---------- list ---------- */
+function card(it){
+ const sel=S.sel.has(it.id),cls='card'+(sel?' sel':'')+(it.worn?' worn':'');
+ return `<div class="${cls}" data-id="${it.id}"><div class="im">👕<img loading="lazy" src="/thumb?id=${it.id}" onerror="this.remove()">
+  ${it.license?`<span class="lic ${LIC(it.license)}">${esc(it.license)}</span>`:''}${it.worn?'<span class="wornbadge">WORN</span>':''}<span class="cre">${esc(it.creator||it.pkg.split('.')[0])}</span></div>
+  <div class="nm">${esc(it.title)}</div>${it.worn&&it.type!=='ClothingPreset'?`<div class="rm" data-rm="${it.id}" title="Take it off">✕ Remove</div>`:`<div class="go" data-go="${it.id}" title="Send to VaM (put it on the current female)">▶</div>`}</div>`;
+}
+function paint(){
+ const g=$('#grid');
+ if(S.tab==='worn'){paintWorn();return}
+ g.innerHTML=S.items.map(card).join('');
+ const m=$('#more');m.style.display=S.err||!S.items.length?'block':'none';m.textContent=S.err||(S.loading?'Loading…':'Nothing found');
+ const c=$('#cnt');if(c)c.textContent=S.total;
+}
+async function reload(){
+ if(S.tab==='worn')return;
+ S.items=[];S.total=0;S.last=null;$('#main').scrollTop=0;await more(true);
+}
+let ticket=0;
+async function more(first){
+ if(S.loading||(!first&&S.items.length>=S.total))return;
+ S.loading=true;const my=++ticket;
+ const p=new URLSearchParams({tab:S.tab,gender:S.gender,q:S.q,sort:S.sort,desc:S.desc?1:0,enabled:S.enabled?1:0,offset:S.items.length,limit:240});
+ try{const d=await api('/api/items?'+p);if(my!==ticket)return;S.err=d.error||'';S.total=d.total;S.items=S.items.concat(d.items)}catch(e){S.err='Cannot reach the app: '+e}
+ S.loading=false;paint();if(first&&S.items.length&&!S.detail)show(S.items[0].id);
+}
+$('#main').addEventListener('scroll',e=>{const m=e.target;if(S.tab!=='worn'&&m.scrollTop+m.clientHeight>m.scrollHeight-600)more()});
+
+/* ---------- clicks ---------- */
+$('#grid').addEventListener('click',e=>{
+ const go=e.target.closest('[data-go]');if(go){sendIds([go.dataset.go]);return}
+ const rm=e.target.closest('[data-rm]');if(rm){const it=S.items.find(i=>i.id===rm.dataset.rm);if(it)unequip([{uid:it.uid,ref:''}],it.title);return}
+ const w=e.target.closest('[data-wrm]');if(w){unequip([{uid:w.dataset.uid,ref:w.dataset.ref}],w.dataset.name);return}
+ const c=e.target.closest('.card');if(!c)return;
+ if(S.tab==='worn'){if(c.dataset.id)show(c.dataset.id);return}
+ const id=c.dataset.id;
+ if(e.ctrlKey||e.metaKey){S.sel.has(id)?S.sel.delete(id):S.sel.add(id);S.last=id}
+ else if(e.shiftKey&&S.last){const a=S.items.findIndex(i=>i.id===S.last),b=S.items.findIndex(i=>i.id===id);for(let i=Math.min(a,b);i<=Math.max(a,b);i++)S.sel.add(S.items[i].id)}
+ else{S.sel.clear();S.last=id}
+ show(id);bar();paint();
+});
+
+/* ---------- detail ---------- */
+async function show(id){
+ const d=await api('/api/item?id='+id);if(d.error){return}
+ S.detail=d;const side=$('#side');
+ side.innerHTML=`<div id="prev">👕<img src="/thumb?id=${d.id}" onerror="this.remove()"></div><div class="ttl">${esc(d.title)}</div>
+ <div class="kv"><i>Type</i><b></b><span>${esc(d.type)}</span></div><div class="kv"><i>Creator</i><b></b><span>${esc(d.creator||'—')}</span></div>
+ <div class="kv"><i>License</i><b></b><span>${esc(d.license||'—')}</span></div><div class="kv"><i>Tags</i><b></b><span>${esc(d.tags||'—')}</span></div>
+ <div class="kv"><i>UID</i><b></b><span>${esc(d.uid)}</span></div><div class="kv"><i>File</i><b></b><span>${esc(d.path)}</span></div>
+ <div class="pkg"><span>${esc(d.pkg)}</span><em>${(d.size/1048576).toFixed(0)} MB · ${d.enabled?'on':'off'}</em></div>
+ <div class="act">${d.worn&&d.type!=='ClothingPreset'?`<button class="btn red" id="dr">✕ Take it off</button>`:`<button class="btn pink" id="ds">▶ Send to VaM</button>`}</div>
+ ${d.description?`<div class="sub">Description</div><div style="user-select:text;color:#c9c9d1">${esc(d.description)}</div>`:''}
+ <div class="sub">Other items in this package (${d.others.length})</div>${d.others.map(o=>`<div class="other" data-o="${o.id}"><span>${esc(o.title)}</span><small>${esc(o.type.replace('Clothing',''))}</small></div>`).join('')||'<div class="empty" style="padding:14px">None</div>'}`;
+ if($('#ds'))$('#ds').onclick=()=>sendIds([d.id]);if($('#dr'))$('#dr').onclick=()=>unequip([{uid:d.uid,ref:''}],d.title);
+ side.querySelectorAll('[data-o]').forEach(e=>e.onclick=()=>show(e.dataset.o));
+}
+
+/* ---------- talking to VaM ---------- */
+async function follow(job,label){
+ const t=toast(label+' …');const t0=Date.now();
+ while(Date.now()-t0<240000){
+  await new Promise(r=>setTimeout(r,700));
+  let s;try{s=await api('/api/job?job='+job)}catch(e){continue}
+  if(s.state==='done'||s.state==='error'){t.className='toast '+(s.state==='done'?'ok':'err');t.textContent=s.message;setTimeout(()=>t.remove(),9000);pollWorn();return s.state}
+  if(s.state==='running')t.textContent=s.message;
+ }
+ t.className='toast err';t.textContent=label+': no answer from VaM (is it running with the Qvaro Appearance Bridge?)';
+}
+async function sendIds(ids){
+ if(!ids.length)return;
+ if(S.worn&&!S.worn.alive)toast('VaM does not look connected; sending anyway (the request is dropped after 2 minutes).','err');
+ const d=await api('/api/add',{ids,atom:S.wornAtom||''});
+ if(!d.ok){toast(d.error||'failed','err');return}
+ S.sel.clear();bar();paint();follow(d.job,ids.length>1?'Putting '+ids.length+' pieces on':'Putting it on');
+}
+async function unequip(items,name,all){
+ const d=await api('/api/unequip',{items,all:!!all,atom:S.wornAtom||''});
+ if(!d.ok){toast(d.error||'failed','err');return}
+ follow(d.job,all?'Taking everything off':'Taking '+(name||'it')+' off');
+}
+
+/* ---------- worn (live) ---------- */
+let wsig='';
+function curAtom(){if(!S.worn)return null;const l=S.worn.atoms;return l.find(a=>a.uid===S.wornAtom)||l.find(a=>a.uid===S.worn.current)||l[0]||null}
+async function pollWorn(){
+ let w;try{w=await api('/api/worn')}catch(e){return}
+ S.worn=w;
+ if(!S.wornAtom||!w.atoms.some(a=>a.uid===S.wornAtom))S.wornAtom=w.current||(w.atoms[0]&&w.atoms[0].uid)||'';
+ const a=curAtom();const n=a?a.items.length:0;
+ const b=$('#wbadge');b.style.display=n?'flex':'none';b.textContent=n;
+ $('#dot').className=w.alive?'live':'dead';$('#dot').title=w.alive?'VaM connected':'VaM not connected';
+ const sig=JSON.stringify([w.alive,S.wornAtom,w.atoms.map(x=>[x.uid,x.items.map(i=>i.uid)])]);
+ if(sig!==wsig){wsig=sig;const had=new Set(S.items.filter(i=>i.worn).map(i=>i.id));
+  if(S.tab==='worn')paintWorn();else refreshFlags()}
+}
+async function refreshFlags(){ // keep the WORN marks on the list right without reloading it
+ const a=curAtom();const uids=new Set(a?a.items.map(i=>i.uid):[]);let ch=false;
+ for(const it of S.items){const v=uids.has(it.uid)&&it.type!=='ClothingPreset';if(v!==it.worn){it.worn=v;ch=true}}
+ if(ch)paint();
+}
+function paintWorn(){
+ const g=$('#grid'),a=curAtom(),w=S.worn;
+ const bar=$('#top');
+ if(!w){g.innerHTML='';return}
+ const opts=w.atoms.map(x=>`<option ${x.uid===S.wornAtom?'selected':''}>${esc(x.uid)}</option>`).join('');
+ $('#top').innerHTML=`<div class="cnt">Worn now</div><select class="btn" id="atomsel">${opts||'<option>—</option>'}</select><span class="st" style="color:var(--mut)">${w.alive?'● live':'○ VaM not connected'}</span><div style="flex:1"></div><button class="btn red" id="rall" ${a&&a.items.length?'':'disabled'}>✕ Take everything off</button>`;
+ $('#atomsel').onchange=e=>{S.wornAtom=e.target.value;wsig='';pollWorn()};
+ $('#rall').onclick=()=>{if(confirm('Take everything off '+(a?a.uid:'')+'?'))unequip([],'',true)};
+ const m=$('#more');
+ if(!w.alive){g.innerHTML='';m.style.display='block';m.textContent='VaM is not connected. Start VaM with the Qvaro Appearance Bridge plugin (ZeroT.QvaroAppearanceBridge.dll) and load a scene with a female Person.';return}
+ if(!a){g.innerHTML='';m.style.display='block';m.textContent='There is no female Person in the scene.';return}
+ if(!a.items.length){g.innerHTML='';m.style.display='block';m.textContent=a.uid+' is not wearing anything.';return}
+ m.style.display='none';
+ g.innerHTML=a.items.map(i=>`<div class="card worn" ${i.id?`data-id="${i.id}"`:''}><div class="im">👕${i.id?`<img loading="lazy" src="/thumb?id=${i.id}" onerror="this.remove()">`:''}
+  ${i.license?`<span class="lic ${LIC(i.license)}">${esc(i.license)}</span>`:''}<span class="cre">${esc(i.creator||'')}</span></div><div class="nm">${esc(i.name)}</div>
+  <div class="rm" data-wrm="1" data-uid="${esc(i.uid)}" data-ref="${esc(i.ref)}" data-name="${esc(i.name)}">✕ Remove</div></div>`).join('');
+}
+
+/* ---------- tabs ---------- */
+document.querySelectorAll('.tabbtn').forEach(b=>b.onclick=()=>{
+ document.querySelectorAll('.tabbtn').forEach(x=>x.classList.toggle('on',x===b));
+ S.tab=b.dataset.tab;S.sel.clear();S.detail=null;
+ if(S.tab==='worn'){wsig='';$('#grid').innerHTML='';pollWorn().then(paintWorn);$('#side').innerHTML='<div class="empty">Pieces on the current female Person.<br><br>Updates live while VaM runs.<br>Press ✕ Remove to take a piece off.</div>'}
+ else{bar();reload()}
+});
+bar();reload();pollWorn();setInterval(pollWorn,500);setInterval(()=>fetch('/api/ping'),5000);fetch('/api/ping');
+</script></body></html>
