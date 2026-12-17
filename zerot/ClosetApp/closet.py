@@ -420,20 +420,40 @@ def window(url):
                              '--no-first-run', '--disable-features=Translate'])
 
 
+def native_window(url):
+    """Own window (WebView2) instead of an Edge --app window, so it has its own taskbar identity. Returns False if that is not possible."""
+    try:
+        import ctypes
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('ZeroT.VaMCloset')
+        except Exception:
+            pass
+        import webview
+        webview.create_window('VaM Closet', url, width=1560, height=900, min_size=(900, 560), background_color='#17171a')
+        icon = os.path.join(HERE, 'closet.ico')
+        webview.start(icon=icon if os.path.isfile(icon) else None, storage_path=os.path.join(DATA, 'webview'))
+        return True
+    except Exception:
+        return False
+
+
 def main():
-    import socket
     url = 'http://127.0.0.1:%d/' % PORT
     try:
         srv = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
     except OSError:  # already running: just open another window on it
-        window(url)
+        if not native_window(url):
+            window(url)
         return
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     threading.Thread(target=CAT.watch, daemon=True).start()
-    proc = window(url)
     Handler.last_ping[0] = time.time()
-    # leave when the window is gone (no ping for a while)
+    if native_window(url):  # returns when the window is closed
+        srv.shutdown()
+        return
+    window(url)
+    # fallback: leave when the browser window is gone (no ping for a while)
     while True:
         time.sleep(2)
         if time.time() - Handler.last_ping[0] > 45:
