@@ -200,7 +200,7 @@ def worn_state():
         for w in a.get('items', []):
             m = CAT.match_ref(w.get('ref', ''))
             items.append({'uid': w.get('uid', ''), 'name': w.get('name', '') or w.get('uid', ''), 'creator': w.get('creator', ''),
-                          'ref': w.get('ref', ''), 'tags': w.get('tags', ''), 'id': m['id'] if m else '',
+                          'ref': w.get('ref', ''), 'tags': w.get('tags', ''), 'id': m['id'] if m else '', 'locked': bool(w.get('locked', False)),
                           'license': m['license'] if m else ''})
         items.sort(key=lambda x: x['name'].lower())
         atoms.append({'uid': a.get('uid', ''), 'items': items})
@@ -233,6 +233,21 @@ def api_add(body):
     return {'ok': True, 'job': job}, 200
 
 
+def api_lock(body):
+    job = new_job('k')
+    req = {'job': job, 'kind': 'lock', 'locked': bool(body.get('locked'))}
+    if body.get('atom'):
+        req['atom'] = body['atom']
+    if body.get('all'):
+        req['all'] = True
+    else:
+        req['items'] = [{'uid': i.get('uid', '')} for i in body.get('items', [])]
+        if not req['items']:
+            return {'ok': False, 'error': 'nothing selected'}, 400
+    drop(os.path.join(QDATA, 'closet_queue'), job, req)
+    return {'ok': True, 'job': job}, 200
+
+
 def api_unequip(body):
     job = new_job('u')
     req = {'job': job, 'kind': 'unequip'}
@@ -251,7 +266,7 @@ def api_unequip(body):
 def public(it, worn_uids):
     return {'id': it['id'], 'uid': it['uid'], 'type': it['type'], 'title': it['title'], 'tags': it['tags'], 'creator': it['creator'],
             'pkg': it['pkg'], 'license': it['license'], 'enabled': it['enabled'], 'mtime': it['mtime'], 'size': it['pkgSize'],
-            'worn': it['uid'] in worn_uids}
+            'worn': it['uid'] in worn_uids, 'locked': bool(worn_uids.get(it['uid'], False)) if it['type'] != 'ClothingPreset' else False}
 
 
 def current_worn_uids():
@@ -259,8 +274,8 @@ def current_worn_uids():
     cur = s['current']
     for a in s['atoms']:
         if a['uid'] == cur:
-            return {w['uid'] for w in a['items']}
-    return set()
+            return {w['uid']: w.get('locked', False) for w in a['items']}
+    return {}
 
 
 def api_items(q):
@@ -371,6 +386,8 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(n) or b'{}')
             if self.path == '/api/add':
                 d, c = api_add(body)
+            elif self.path == '/api/lock':
+                d, c = api_lock(body)
             elif self.path == '/api/unequip':
                 d, c = api_unequip(body)
             else:

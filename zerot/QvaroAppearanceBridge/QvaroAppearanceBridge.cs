@@ -31,6 +31,10 @@ namespace ZeroT.QvaroAppearanceBridge
 		private string vamRoot, queueDir, closetDir, wornPath;
 		private float nextWorn, lastWornWrite, nextWornWarn;
 		private string lastWornSig = "";
+		// locked clothing (set from the Closet app): atom uid -> clothing uids. Session only: a scene load clears it.
+		private readonly Dictionary<string, HashSet<string>> locks = new Dictionary<string, HashSet<string>>();
+		private bool wasBusy, pruneLocks;
+		private float nextLockWarn;
 		private float nextPoll, nextSelectionCheck;
 		private bool busy;
 		private string lastFemaleUid = "";
@@ -75,7 +79,7 @@ namespace ZeroT.QvaroAppearanceBridge
 			if (now >= nextWorn)
 			{
 				nextWorn = now + 0.4f;
-				try { PollCloset(); PublishWorn(now); }
+				try { PollCloset(); EnforceLocks(); PublishWorn(now); }
 				catch (Exception e) { if (now >= nextWornWarn) { nextWornWarn = now + 30f; Logger.LogWarning("Qvaro Appearance Bridge: worn-clothing sync: " + e.Message); } }
 			}
 			if (busy || now < nextPoll) return;
@@ -136,8 +140,9 @@ namespace ZeroT.QvaroAppearanceBridge
 					JSONClass ij = new JSONClass();
 					ij["uid"] = it.uid ?? ""; ij["name"] = it.displayName ?? ""; ij["creator"] = it.creatorName ?? "";
 					ij["ref"] = it.dynamicRuntimeLoadPath ?? ""; ij["tags"] = it.tags ?? "";
+					bool lk = IsLocked(a.uid, it.uid); ij["locked"].AsBool = lk;
 					items.Add(ij);
-					sig.Append(';').Append(it.uid);
+					sig.Append(';').Append(it.uid).Append(lk ? "*" : "");
 				}
 				aj.Add("items", items);
 				atoms.Add(aj);
@@ -176,11 +181,83 @@ namespace ZeroT.QvaroAppearanceBridge
 				try
 				{
 					if (req["kind"].Value == "unequip") Unequip(job, req);
+					else if (req["kind"].Value == "lock") SetLock(job, req);
 					else Status(job, "error", "unknown closet request '" + req["kind"].Value + "'");
 				}
 				catch (Exception e) { Status(job, "error", e.Message); }
 			}
 			lastWornSig = "";
+		}
+
+		private bool IsLocked(string atomUid, string itemUid)
+		{
+			HashSet<string> s;
+			return locks.TryGetValue(atomUid, out s) && s.Contains(itemUid);
+		}
+
+		private void SetLock(string job, JSONNode req)
+		{
+			string why;
+			Atom atom = PickTarget(req["atom"].Value, out why);
+			if (atom == null) { Status(job, "error", why); return; }
+			DAZCharacterSelector sel = atom.GetStorableByID("geometry") as DAZCharacterSelector;
+			if (sel == null || sel.clothingItems == null) { Status(job, "error", "'" + atom.uid + "' has no clothing selector"); return; }
+			bool on = req["locked"].AsBool;
+			HashSet<string> want = new HashSet<string>();
+			if (req["all"].AsBool) { foreach (DAZClothingItem it in sel.clothingItems) if (it != null && (it.active || !on)) want.Add(it.uid); }
+			else if (req["items"] != null) foreach (JSONNode n in req["items"].AsArray) want.Add(n["uid"].Value);
+			HashSet<string> set;
+			if (!locks.TryGetValue(atom.uid, out set)) { set = new HashSet<string>(); locks[atom.uid] = set; }
+			int changed = 0;
+			foreach (string u in want)
+			{
+				if (on)
+				{
+					bool worn = false;
+					foreach (DAZClothingItem it in sel.clothingItems) if (it != null && it.active && it.uid == u) { worn = true; break; }
+					if (worn && set.Add(u)) changed++;
+				}
+				else if (set.Remove(u)) changed++;
+			}
+			if (set.Count == 0) locks.Remove(atom.uid);
+			Status(job, "done", changed + " piece(s) " + (on ? "locked on " : "unlocked on ") + atom.uid);
+			Logger.LogInfo("Qvaro Appearance Bridge: " + (on ? "lock" : "unlock") + " on " + atom.uid + ": " + changed);
+		}
+
+		// Put a locked piece back when anything (a scene, a plugin, VaM's own menu) takes it off. Not while a send-to-VaM job runs: a piece the
+		// user deliberately swapped in may push a locked one out of the same region; after the job those displaced locks are dropped, not re-fought.
+		private void EnforceLocks()
+		{
+			if (locks.Count == 0) { wasBusy = busy; return; }
+			SuperController sc = SuperController.singleton;
+			if (sc == null) return;
+			if (sc.isLoading) { locks.Clear(); return; }
+			if (busy) { wasBusy = true; return; }
+			if (wasBusy) { pruneLocks = true; wasBusy = false; }
+			List<string> gone = new List<string>();
+			bool ch = false;
+			foreach (KeyValuePair<string, HashSet<string>> kv in locks)
+			{
+				Atom a = sc.GetAtomByUid(kv.Key);
+				DAZCharacterSelector sel = a == null ? null : a.GetStorableByID("geometry") as DAZCharacterSelector;
+				if (sel == null || sel.clothingItems == null) { gone.Add(kv.Key); continue; }
+				List<string> drop = new List<string>();
+				foreach (string u in kv.Value)
+				{
+					DAZClothingItem hit = null;
+					foreach (DAZClothingItem it in sel.clothingItems) if (it != null && it.uid == u) { hit = it; break; }
+					if (hit == null) { drop.Add(u); continue; }
+					if (hit.active) continue;
+					if (pruneLocks) { drop.Add(u); ch = true; continue; }
+					try { sel.SetActiveClothingItem(hit, true); ch = true; Logger.LogInfo("Qvaro Appearance Bridge: locked piece '" + hit.displayName + "' put back on " + a.uid); }
+					catch (Exception e) { if (Time.unscaledTime >= nextLockWarn) { nextLockWarn = Time.unscaledTime + 30f; Logger.LogWarning("Qvaro Appearance Bridge: cannot re-equip locked piece: " + (e.InnerException ?? e).Message); } }
+				}
+				foreach (string u in drop) kv.Value.Remove(u);
+				if (kv.Value.Count == 0) gone.Add(kv.Key);
+			}
+			foreach (string g in gone) locks.Remove(g);
+			pruneLocks = false;
+			if (ch) lastWornSig = "";
 		}
 
 		private void Unequip(string job, JSONNode req)
@@ -207,15 +284,18 @@ namespace ZeroT.QvaroAppearanceBridge
 					if (hit != null && !targets.Contains(hit)) targets.Add(hit);
 				}
 			}
-			int off = 0; List<string> bad = new List<string>();
+			int off = 0, skipped = 0; List<string> bad = new List<string>();
 			foreach (DAZClothingItem it in targets)
 			{
+				if (IsLocked(atom.uid, it.uid)) { skipped++; continue; }
 				try { sel.SetActiveClothingItem(it, false); } catch (Exception e) { bad.Add(it.displayName + ": " + (e.InnerException ?? e).Message); continue; }
 				if (it.active) bad.Add(it.displayName + " is still on"); else off++;
 			}
+			string lockNote = skipped > 0 ? " (" + skipped + " locked piece(s) kept on; unlock them first)" : "";
 			if (targets.Count == 0) Status(job, "error", "nothing to take off: " + atom.uid + " is not wearing that (anymore)");
+			else if (off == 0 && bad.Count == 0) Status(job, "error", "locked: " + skipped + " piece(s) stay on " + atom.uid + " until you unlock them");
 			else if (bad.Count > 0) Status(job, off > 0 ? "done" : "error", off + " of " + targets.Count + " taken off " + atom.uid + "; failed: " + string.Join("; ", bad.ToArray()));
-			else Status(job, "done", off + " piece(s) taken off " + atom.uid);
+			else Status(job, "done", off + " piece(s) taken off " + atom.uid + lockNote);
 			Logger.LogInfo("Qvaro Appearance Bridge: unequip on " + atom.uid + ": " + off + "/" + targets.Count);
 		}
 
