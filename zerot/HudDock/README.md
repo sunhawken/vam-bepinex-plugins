@@ -20,4 +20,4 @@ Columns: **U F L G** = Update / FixedUpdate / LateUpdate / OnGUI calls per secon
 
 ## Rate caps (every plugin except the dock)
 
-`Window.PluginsUpdateHz` (default 60) and `Window.PluginsLateUpdateHz` (default 60): the Update / LateUpdate of every loaded plugin (also those with a HUDS row) run at most that many times per second (0 = no cap). A frame with a key or mouse press is never skipped; FixedUpdate and OnGUI are never capped. `Window.PluginsNotCapped` lists plugin GUIDs (`;`) the caps leave alone. A cap can only remove calls, it cannot make a plugin run more often than the frame rate.
+`Window.PluginsUpdateHz` (default 120) and `Window.PluginsLateUpdateHz` (default 120): the Update / LateUpdate of every loaded plugin (also those with a HUDS row) run at most that many times per second (0 = no cap). A frame with a key or mouse press is never skipped; FixedUpdate and OnGUI are never capped. `Window.PluginsNotCapped` lists plugin GUIDs (`;`) the caps leave alone. A cap can only remove calls, it cannot make a plugin run more often than the frame rate.
