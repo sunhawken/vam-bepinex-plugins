@@ -346,8 +346,8 @@ namespace ZeroT.HudDock
 			_sortCost = Config.Bind("Window", "PluginsSortByCost", false, "Plugins tab: sort by time spent instead of by name.");
 			_lockScene = Config.Bind("Window", "LockSceneOverDock", true, "While the mouse is over the dock the scene does not move: the wheel scrolls the dock (no camera zoom), right / middle drag does not orbit or pan, and clicks do not reach the scene behind.");
 			_sortCalls = Config.Bind("Window", "PluginsSortByCalls", true, "Plugins tab: sort by hook calls per second (highest polling first). Wins over PluginsSortByCost.");
-			_capU = Config.Bind("Window", "PluginsUpdateHz", 30f, "Every plugin (also those with a HUDS row): its Update runs at most this many times per second (0 = no cap). A frame with a key / mouse press is never skipped; FixedUpdate and OnGUI are never capped.");
-			_capL = Config.Bind("Window", "PluginsLateUpdateHz", 165f, "Every plugin (also those with a HUDS row): its LateUpdate runs at most this many times per second (0 = no cap).");
+			_capU = Config.Bind("Window", "PluginsUpdateHz", 60f, "Every plugin (also those with a HUDS row): its Update runs at most this many times per second (0 = no cap). A frame with a key / mouse press is never skipped; FixedUpdate and OnGUI are never capped.");
+			_capL = Config.Bind("Window", "PluginsLateUpdateHz", 60f, "Every plugin (also those with a HUDS row): its LateUpdate runs at most this many times per second (0 = no cap).");
 			_noCap = Config.Bind("Window", "PluginsNotCapped", "", "Plugin GUIDs (';' separated) the caps leave alone, for a plugin that moves by a fixed step per frame or reads input in Update and misbehaves when capped.");
 			_pluginsOff = Config.Bind("State", "PluginsOff", "", "GUIDs of plugins switched off in the Plugins tab, ';' separated; switched off again when they load.");
 			_state = Config.Bind("State", "Saved", "", "What was showing when Hide all was pressed.");
