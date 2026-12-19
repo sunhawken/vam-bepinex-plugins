@@ -27,6 +27,42 @@ namespace ZeroT.HudDock
 			public readonly float[] Rate = new float[4];
 			public float Ms;                                            // milliseconds spent in all hooks per second
 			public readonly string[] Txt = new string[] { "-", "-", "-", "-", "-" };   // U, F, L, G, ms as shown
+			public volatile bool Capped;                                // the rate caps apply to this plugin's Update / LateUpdate
+			public long Skipped;                                        // calls the caps left out
+			public readonly Dictionary<int, Bucket> Buckets = new Dictionary<int, Bucket>();
+		}
+		public sealed class Bucket { public float Tokens = 1f; public long Last; }
+
+		// Rate caps: a plugin's Update / LateUpdate run at most CapU / CapL times per second (token bucket per behaviour, 0 = off).
+		// FixedUpdate (the physics clock) and OnGUI (a skipped Repaint is an invisible window, a skipped input event a lost click) are never capped,
+		// and a frame with a key / mouse press is never skipped.
+		public static volatile float CapU, CapL;
+		private static int _inputFrame = -1; private static bool _inputNow;
+		private static bool InputThisFrame()
+		{
+			int f = UnityEngine.Time.frameCount;
+			if (f != _inputFrame)
+			{
+				_inputFrame = f;
+				_inputNow = UnityEngine.Input.anyKeyDown || UnityEngine.Input.GetMouseButtonUp(0) || UnityEngine.Input.GetMouseButtonUp(1) || UnityEngine.Input.GetMouseButtonUp(2);
+			}
+			return _inputNow;
+		}
+		private static bool Allow(Counter c, object inst, int kind)
+		{
+			float cap = kind == 0 ? CapU : CapL;
+			if (cap <= 0f || !c.Capped || inst == null) return true;
+			if (InputThisFrame()) return true;
+			int key = unchecked(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(inst) * 4 + kind);
+			Bucket b;
+			long now = Stopwatch.GetTimestamp();
+			if (!c.Buckets.TryGetValue(key, out b)) { b = new Bucket(); b.Last = now; c.Buckets[key] = b; return true; }
+			float dt = (float)((now - b.Last) / (double)Stopwatch.Frequency);
+			b.Last = now;
+			b.Tokens = Math.Min(1.5f, b.Tokens + dt * cap);
+			if (b.Tokens >= 1f) { b.Tokens -= 1f; return true; }
+			c.Skipped++;
+			return false;
 		}
 
 		public static volatile bool On;
@@ -48,7 +84,8 @@ namespace ZeroT.HudDock
 		// new plugins are noticed every few seconds; at most a few assemblies are patched per call so switching the tab on never stalls a frame
 		public void Step(float now)
 		{
-			if (!On) { _lastSample = -1f; return; }
+			if (!On) _lastSample = -1f;
+			if (!On && CapU <= 0f && CapL <= 0f) return;
 			if (now >= _nextDiscover)
 			{
 				_nextDiscover = now + 3f;
@@ -66,6 +103,7 @@ namespace ZeroT.HudDock
 				catch (Exception e) { UnityEngine.Debug.LogWarning("HUD Dock meter: " + e.Message); }
 			}
 			for (int n = 0; n < 3 && _todo.Count > 0; n++) PatchAssembly(_todo.Dequeue());
+			if (!On) return;
 			if (_lastSample < 0f) { _lastSample = now; Snapshot(); return; }
 			float dt = now - _lastSample;
 			if (dt < 1f) return;
@@ -119,19 +157,23 @@ namespace ZeroT.HudDock
 		}
 
 		// ---- the wrappers (public static: Harmony finds them by name)
-		private static void Enter(MethodBase m, int kind, out long state)
+		private static bool Enter(MethodBase m, object inst, int kind, out long state)
 		{
 			state = 0;
-			if (!On) return;
+			bool capKind = (kind == 0 && CapU > 0f) || (kind == 2 && CapL > 0f);
+			if (!On && !capKind) return true;
 			Counter c;
-			if (!Map.TryGetValue(m.DeclaringType.Assembly, out c)) return;
+			if (!Map.TryGetValue(m.DeclaringType.Assembly, out c)) return true;
+			if (capKind && !Allow(c, inst, kind)) return false;
+			if (!On) return true;
 			c.Calls[kind]++;
 			state = Stopwatch.GetTimestamp();
+			return true;
 		}
-		public static void Pre0(MethodBase __originalMethod, out long __state) { Enter(__originalMethod, 0, out __state); }
-		public static void Pre1(MethodBase __originalMethod, out long __state) { Enter(__originalMethod, 1, out __state); }
-		public static void Pre2(MethodBase __originalMethod, out long __state) { Enter(__originalMethod, 2, out __state); }
-		public static void Pre3(MethodBase __originalMethod, out long __state) { Enter(__originalMethod, 3, out __state); }
+		public static bool Pre0(MethodBase __originalMethod, object __instance, out long __state) { return Enter(__originalMethod, __instance, 0, out __state); }
+		public static bool Pre1(MethodBase __originalMethod, object __instance, out long __state) { return Enter(__originalMethod, __instance, 1, out __state); }
+		public static bool Pre2(MethodBase __originalMethod, object __instance, out long __state) { return Enter(__originalMethod, __instance, 2, out __state); }
+		public static bool Pre3(MethodBase __originalMethod, object __instance, out long __state) { return Enter(__originalMethod, __instance, 3, out __state); }
 		public static void Post(MethodBase __originalMethod, long __state)
 		{
 			if (__state == 0) return;

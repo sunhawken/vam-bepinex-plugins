@@ -144,6 +144,26 @@ public static class HudDockRealScenario
 			else Console.WriteLine("  info    no running plugin to switch in the Plugins tab check");
 			var meter = dt.GetField("_meter", All).GetValue(dock);
 			h.Check((int)meter.GetType().GetField("Patched").GetValue(meter) >= 0, "the hook meter started (" + meter.GetType().GetField("Patched").GetValue(meter) + " hooks wrapped, " + meter.GetType().GetField("Failed").GetValue(meter) + " failed)");
+			// rate caps: the token bucket lets a behaviour through at most Cap times per second (frames run much faster than real time in the sim), never touches
+			// an uncapped plugin, and never skips when the cap is 0
+			{
+				var mt = meter.GetType();
+				var ctrT = mt.GetNestedType("Counter"); var capF = mt.GetField("CapU");
+				var allow = mt.GetMethod("Allow", All);
+				var ctr = Activator.CreateInstance(ctrT); var inst = new object();
+				Func<int> run = () => { int n = 0; for (int i = 0; i < 2000; i++) if ((bool)allow.Invoke(null, new object[] { ctr, inst, 0 })) n++; return n; };
+				ctrT.GetField("Capped").SetValue(ctr, true);
+				capF.SetValue(null, 5f);
+				int passed = run();
+				ctrT.GetField("Capped").SetValue(ctr, false);
+				int uncapped = run();
+				ctrT.GetField("Capped").SetValue(ctr, true);
+				capF.SetValue(null, 0f);
+				int off = run();
+				h.Check(passed < 2000 && (long)ctrT.GetField("Skipped").GetValue(ctr) > 0, "Window.PluginsUpdateHz: with a cap, Update calls beyond it are skipped (" + passed + " of 2000 let through)");
+				h.Check(uncapped == 2000 && off == 2000, "...a plugin that is not capped, and a cap of 0, skip nothing");
+				capF.SetValue(null, 30f);
+			}
 			fire(EventType.Repaint, new Vector2(-1000f, -1000f));   // the tab draws without throwing
 			tabV.SetValue(tabE, 0, null);
 		}

@@ -222,6 +222,7 @@ namespace UnityEngine
 		public static bool GetMouseButton(int b) => SimMouseHeld.Contains(b);
 		public static bool GetMouseButtonDown(int b) => SimMouseDown.Contains(b);
 		public static bool GetMouseButtonUp(int b) => false;
+		public static bool anyKeyDown => false;
 	}
 
 	public static partial class Debug

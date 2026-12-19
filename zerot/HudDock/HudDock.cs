@@ -314,6 +314,8 @@ namespace ZeroT.HudDock
 		private ConfigEntry<KeyCode> _hotkey;
 		private ConfigEntry<int> _tab;
 		private ConfigEntry<bool> _sortCost, _sortCalls;
+		private ConfigEntry<float> _capU, _capL;
+		private ConfigEntry<string> _noCap;
 		private ConfigEntry<string> _pluginsOff;
 
 		private ConfigEntry<bool> _lockScene;
@@ -345,6 +347,9 @@ namespace ZeroT.HudDock
 			_sortCost = Config.Bind("Window", "PluginsSortByCost", false, "Plugins tab: sort by time spent instead of by name.");
 			_lockScene = Config.Bind("Window", "LockSceneOverDock", true, "While the mouse is over the dock the scene does not move: the wheel scrolls the dock (no camera zoom), right / middle drag does not orbit or pan, and clicks do not reach the scene behind.");
 			_sortCalls = Config.Bind("Window", "PluginsSortByCalls", true, "Plugins tab: sort by hook calls per second (highest polling first). Wins over PluginsSortByCost.");
+			_capU = Config.Bind("Window", "PluginsUpdateHz", 30f, "Plugins tab plugins: their Update runs at most this many times per second (0 = no cap). A frame with a key / mouse press is never skipped; FixedUpdate and OnGUI are never capped.");
+			_capL = Config.Bind("Window", "PluginsLateUpdateHz", 165f, "Plugins tab plugins: their LateUpdate runs at most this many times per second (0 = no cap).");
+			_noCap = Config.Bind("Window", "PluginsNotCapped", "", "Plugin GUIDs (';' separated) the caps leave alone, for a plugin that moves by a fixed step per frame or reads input in Update and misbehaves when capped.");
 			_pluginsOff = Config.Bind("State", "PluginsOff", "", "GUIDs of plugins switched off in the Plugins tab, ';' separated; switched off again when they load.");
 			_state = Config.Bind("State", "Saved", "", "What was showing when Hide all was pressed.");
 			_hiddenCfg = Config.Bind("State", "Hidden", false, "Hide all is active.");
@@ -397,7 +402,8 @@ namespace ZeroT.HudDock
 		{
 			float now = Time.realtimeSinceStartup;
 			PluginMeter.On = _showWindow.Value && !_collapsed.Value && _tab.Value == 1 && string.IsNullOrEmpty(_previewRows.Value);
-			if (PluginMeter.On) _meter.Step(now);
+			PluginMeter.CapU = Mathf.Max(0f, _capU.Value); PluginMeter.CapL = Mathf.Max(0f, _capL.Value);
+			if (PluginMeter.On || PluginMeter.CapU > 0f || PluginMeter.CapL > 0f) _meter.Step(now);
 			if (now < _nextPRefresh) return;
 			_nextPRefresh = now + (_tab.Value == 1 && _showWindow.Value ? 2f : 4f);
 			try
@@ -420,6 +426,7 @@ namespace ZeroT.HudDock
 						_prows.Add(row);
 					}
 					if (row.Ctr == null) row.Ctr = _meter.Of(info.Instance.GetType().Assembly);
+					if (row.Ctr != null) row.Ctr.Capped = !row.Self && !NotCapped().Contains(row.Guid);
 					// switched off in an earlier session: off again once it has had a moment to start up
 					if (!row.Applied && !row.Self && now - row.Found > 1.5f)
 					{
@@ -431,6 +438,14 @@ namespace ZeroT.HudDock
 			}
 			catch (Exception ex) { Logger.LogWarning("HUD Dock: plugin list: " + ex.Message); }
 			SortPlugins();
+		}
+
+		private HashSet<string> _noCapSet; private string _noCapFor;
+		private HashSet<string> NotCapped()
+		{
+			string v = _noCap.Value ?? "";
+			if (_noCapSet == null || v != _noCapFor) { _noCapFor = v; _noCapSet = new HashSet<string>(v.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries)); }
+			return _noCapSet;
 		}
 
 		private void SortPlugins()
