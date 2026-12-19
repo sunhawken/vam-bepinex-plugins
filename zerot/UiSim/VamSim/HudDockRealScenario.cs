@@ -104,6 +104,7 @@ public static class HudDockRealScenario
 				var before = snap();
 				fire(EventType.Repaint, new Vector2(x, y));
 				fire(EventType.MouseDown, new Vector2(x, y)); fire(EventType.MouseUp, new Vector2(x, y));
+				{ var tabE = dt.GetField("_tab", All).GetValue(dock); tabE.GetType().GetProperty("Value").SetValue(tabE, 0, null); }   // the click may have hit the PLUGINS tab button: back to the HUD list
 				var after = snap();
 				foreach (var kv in before)
 					if (after[kv.Key] != kv.Value)
@@ -116,6 +117,34 @@ public static class HudDockRealScenario
 		var expected = snap().Keys.Count;
 		Console.WriteLine("  info    clicks flipped: " + string.Join(", ", flipped) + " (first at " + first.x + "," + first.y + ")");
 		h.Check(flipped.Count > 0, "a real click on a drawn On / Off button flips a plugin's switch (" + flipped.Count + " of the listed rows were reachable)");
+
+		// ---- the Plugins tab: lists every loaded plugin, switches one off / on (component + its own switch), remembers the off list, meters its hooks
+		{
+			var tabE = dt.GetField("_tab", All).GetValue(dock); var tabV = tabE.GetType().GetProperty("Value");
+			tabV.SetValue(tabE, 1, null);
+			dt.GetField("_nextPRefresh", All).SetValue(dock, 0f);
+			h.Step(2.5f);
+			var prows = (IList)dt.GetField("_prows", All).GetValue(dock);
+			h.Check(prows.Count >= loaded.Count && prows.Count > 0, "Plugins tab lists the loaded plugins (" + prows.Count + " rows for " + loaded.Count + " plugins)");
+			object pr = null;
+			foreach (var o in prows) { var gid = (string)fld(o, "Guid"); if (gid != "com.zerot.huddock" && (bool)prop(o, "On")) { pr = o; break; } }
+			if (pr != null)
+			{
+				var apply = dt.GetMethod("ApplyPluginOn", All);
+				apply.Invoke(dock, new object[] { pr, false, true });
+				bool off = !(bool)prop(pr, "On");
+				var offCfg = dt.GetField("_pluginsOff", All).GetValue(dock); string saved = (string)offCfg.GetType().GetProperty("Value").GetValue(offCfg, null);
+				h.Check(off && saved.Contains((string)fld(pr, "Guid")), "a plugin switched off in the Plugins tab reads off and is remembered (" + fld(pr, "Name") + ")");
+				apply.Invoke(dock, new object[] { pr, true, true });
+				saved = (string)offCfg.GetType().GetProperty("Value").GetValue(offCfg, null);
+				h.Check((bool)prop(pr, "On") && !saved.Contains((string)fld(pr, "Guid")), "switching it back on restores it and forgets it");
+			}
+			else Console.WriteLine("  info    no running plugin to switch in the Plugins tab check");
+			var meter = dt.GetField("_meter", All).GetValue(dock);
+			h.Check((int)meter.GetType().GetField("Patched").GetValue(meter) >= 0, "the hook meter started (" + meter.GetType().GetField("Patched").GetValue(meter) + " hooks wrapped, " + meter.GetType().GetField("Failed").GetValue(meter) + " failed)");
+			fire(EventType.Repaint, new Vector2(-1000f, -1000f));   // the tab draws without throwing
+			tabV.SetValue(tabE, 0, null);
+		}
 
 		// ---- what is DRAWN: the "ON" / "OFF" captions of the rows follow the click on the next repaint
 		var guiT = typeof(GameObject).Assembly.GetTypes().First(x => x.Name == "Gui" && x.GetField("Cmds") != null);

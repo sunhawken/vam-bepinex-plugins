@@ -312,6 +312,9 @@ namespace ZeroT.HudDock
 		private ConfigEntry<float> _scale, _winX, _winY, _winW, _winH;
 		private ConfigEntry<string> _extra, _previewRows, _state, _sceneAtoms, _previewAtoms;
 		private ConfigEntry<KeyCode> _hotkey;
+		private ConfigEntry<int> _tab;
+		private ConfigEntry<bool> _sortCost;
+		private ConfigEntry<string> _pluginsOff;
 
 		private Rect _win = new Rect(20f, 60f, 290f, 660f);
 		private bool _dragging, _resizing;
@@ -337,6 +340,9 @@ namespace ZeroT.HudDock
 			_sceneAtoms = Config.Bind("Window", "SceneAtoms", "HDRI;PostAnother", "Scene atoms that get an on / off button (Misc / CustomUnityAsset atoms such as the HDRI and a post-processing atom), ';' separated atom ids. Empty = no row.");
 			_previewAtoms = Config.Bind("Window", "PreviewAtoms", "", "For screenshots: fake scene atoms 'HDRI:1,PostAnother:0' (1 = on, 0 = off, - = not in the scene). Empty = the real scene.");
 			_previewRows = Config.Bind("Window", "PreviewRows", "", "For screenshots: fake rows 'Label:visible:collapsed,...' (1 / 0). Empty = the real plugins.");
+			_tab = Config.Bind("Window", "Tab", 0, "0 = HUDS list, 1 = PLUGINS list (every loaded BepInEx plugin: on / off + how often its hooks run).");
+			_sortCost = Config.Bind("Window", "PluginsSortByCost", false, "Plugins tab: sort by time spent instead of by name.");
+			_pluginsOff = Config.Bind("State", "PluginsOff", "", "GUIDs of plugins switched off in the Plugins tab, ';' separated; switched off again when they load.");
 			_state = Config.Bind("State", "Saved", "", "What was showing when Hide all was pressed.");
 			_hiddenCfg = Config.Bind("State", "Hidden", false, "Hide all is active.");
 			_memory = Config.Bind("State", "Memory", "", "Remembered On / Off, shown and collapsed state of every row (label=shown,on,collapsed with 1 / 0 / -), put back when the plugin loads.");
@@ -352,6 +358,159 @@ namespace ZeroT.HudDock
 		{
 			if (_hotkey != null && _hotkey.Value != KeyCode.None && Input.GetKeyDown(_hotkey.Value)) { _showWindow.Value = !_showWindow.Value; Config.Save(); }
 			if (Time.frameCount % 30 == 0) for (int i = 0; i < _targets.Count; i++) { Resolve(_targets[i]); Restore(_targets[i]); }
+			StepPlugins();
+		}
+
+		// ------------------------------------------------------------------ the Plugins tab: every loaded BepInEx plugin, on / off, and how often its hooks run
+		private sealed class PRow
+		{
+			public string Name, Guid;
+			public BaseUnityPlugin Inst;
+			public ConfigEntry<bool> Entry;       // its own General.Active / General.Enabled when it has one
+			public PluginMeter.Counter Ctr;
+			public bool Applied, Self;
+			public float Found;
+			public bool On { get { return Inst != null && Inst.enabled && (Entry == null || Entry.Value); } }
+		}
+
+		private readonly List<PRow> _prows = new List<PRow>();
+		private readonly PluginMeter _meter = new PluginMeter();
+		private float _nextPRefresh, _nextSort;
+		private int _firstP;
+		private string _pHead = "", _pHeadKey = "";
+
+		private HashSet<string> OffSet()
+		{
+			HashSet<string> s = new HashSet<string>();
+			string[] a = (_pluginsOff == null ? "" : (_pluginsOff.Value ?? "")).Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+			for (int i = 0; i < a.Length; i++) s.Add(a[i]);
+			return s;
+		}
+
+		private void StepPlugins()
+		{
+			float now = Time.realtimeSinceStartup;
+			PluginMeter.On = _showWindow.Value && !_collapsed.Value && _tab.Value == 1 && string.IsNullOrEmpty(_previewRows.Value);
+			if (PluginMeter.On) _meter.Step(now);
+			if (now < _nextPRefresh) return;
+			_nextPRefresh = now + (_tab.Value == 1 && _showWindow.Value ? 2f : 4f);
+			try
+			{
+				HashSet<string> off = null;
+				foreach (KeyValuePair<string, PluginInfo> kv in Chainloader.PluginInfos)
+				{
+					PluginInfo info = kv.Value;
+					if (info == null || info.Instance == null) continue;
+					PRow row = _prows.Find(r => r.Guid == kv.Key);
+					if (row == null)
+					{
+						row = new PRow(); row.Guid = kv.Key; row.Name = info.Metadata != null ? info.Metadata.Name : info.Instance.GetType().Name; row.Inst = info.Instance; row.Found = now; row.Self = info.Instance == this;
+						ConfigEntry<bool> e;
+						if (info.Instance.Config.TryGetEntry<bool>("General", "Active", out e) || info.Instance.Config.TryGetEntry<bool>("General", "Enabled", out e)) row.Entry = e;
+						_prows.Add(row);
+					}
+					if (row.Ctr == null) row.Ctr = _meter.Of(info.Instance.GetType().Assembly);
+					// switched off in an earlier session: off again once it has had a moment to start up
+					if (!row.Applied && !row.Self && now - row.Found > 1.5f)
+					{
+						row.Applied = true;
+						if (off == null) off = OffSet();
+						if (off.Contains(row.Guid) && row.On) ApplyPluginOn(row, false, false);
+					}
+				}
+			}
+			catch (Exception ex) { Logger.LogWarning("HUD Dock: plugin list: " + ex.Message); }
+			SortPlugins();
+		}
+
+		private void SortPlugins()
+		{
+			if (_sortCost.Value) _prows.Sort((a, b) => { float ma = a.Ctr == null ? -1f : a.Ctr.Ms, mb = b.Ctr == null ? -1f : b.Ctr.Ms; int c = mb.CompareTo(ma); return c != 0 ? c : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
+			else _prows.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
+		}
+
+		// 'off' = its own switch when it has one + the Unity component (its Update / FixedUpdate / LateUpdate / OnGUI stop). Coroutines it started and Harmony patches it installed keep running.
+		private void ApplyPluginOn(PRow r, bool on, bool remember)
+		{
+			try
+			{
+				if (r.Self && !on) return;
+				if (r.Entry != null) r.Entry.Value = on;
+				r.Inst.enabled = on;
+				if (remember)
+				{
+					HashSet<string> off = OffSet();
+					if (on) off.Remove(r.Guid); else off.Add(r.Guid);
+					string[] a = new string[off.Count]; off.CopyTo(a);
+					_pluginsOff.Value = string.Join(";", a);
+					Config.Save();
+				}
+				Logger.LogInfo("HUD Dock: plugin " + r.Name + " switched " + (on ? "on" : "off") + (r.Entry != null ? " (its " + r.Entry.Definition.Section + "." + r.Entry.Definition.Key + " + component)" : " (component)") + ", now reads " + (r.On ? "on" : "off"));
+			}
+			catch (Exception ex) { Logger.LogWarning("HUD Dock: could not switch " + r.Name + ": " + ex.Message); }
+		}
+
+		private void DrawPlugins(Rect panel, float x, float y, float w, float s, float gap, int small)
+		{
+			int on = 0;
+			for (int i = 0; i < _prows.Count; i++) if (_prows[i].On) on++;
+			string key = on + "/" + _prows.Count;
+			if (key != _pHeadKey) { _pHeadKey = key; _pHead = "PLUGINS   " + N(on) + " / " + N(_prows.Count); }
+			float mb = 30f * s;
+			Fx.Section(new Rect(x, y, w - 2f * mb - gap - 4f * s, 16f * s), _pHead, s);
+			if (Fx.Mini(new Rect(x + w - 2f * mb - gap, y, mb, 16f * s), "A-Z", s)) { _sortCost.Value = false; SortPlugins(); }
+			if (Fx.Mini(new Rect(x + w - mb, y, mb, 16f * s), "ms", s)) { _sortCost.Value = true; SortPlugins(); }
+			y += 20f * s;
+
+			float cw = 27f * s, cwm = 34f * s, rh = 20f * s, footer = Mathf.Max(38f * s, 38f);
+			float cols = 4f * cw + cwm;
+			float listBottom = panel.yMax - footer - 8f * s;
+			int rowsFit = Mathf.Max(1, Mathf.FloorToInt((listBottom - (y + rh)) / rh));
+			int n = _prows.Count;
+			int maxFirst = Mathf.Max(0, n - rowsFit);
+			_firstP = Mathf.Clamp(_firstP, 0, maxFirst);
+			float barW = n > rowsFit ? 6f * s : 0f;
+			float nameW = w - barW - cols;
+			// column heads
+			string[] heads = new string[] { "U", "F", "L", "G", "ms" };
+			for (int k = 0; k < 5; k++) Fx.Text(new Rect(x + nameW + (k < 4 ? k * cw : 4f * cw), y, k < 4 ? cw : cwm, rh), heads[k], small, TextAnchor.MiddleRight, Fx.Dim, false);
+			Fx.Text(new Rect(x + 4f * s, y, nameW, rh), _meter.Patched == 0 && PluginMeter.On ? "starting the meter..." : "PLUGIN", small, TextAnchor.MiddleLeft, Fx.Dim, false);
+			y += rh;
+			Rect listRect = new Rect(x, y, w, rowsFit * rh);
+			Event ev = Event.current;
+			if (ev != null && ev.type == EventType.ScrollWheel && listRect.Contains(ev.mousePosition) && maxFirst > 0)
+			{
+				_firstP = Mathf.Clamp(_firstP + (ev.delta.y > 0f ? 2 : -2), 0, maxFirst);
+				ev.Use();
+			}
+			int chars = Mathf.Max(6, Mathf.FloorToInt((nameW - 30f * s) / (5.4f * s)));
+			for (int r = 0; r < rowsFit && _firstP + r < n; r++)
+			{
+				PRow row = _prows[_firstP + r];
+				float ry = y + r * rh;
+				bool isOn = row.On;
+				if (row.Self) Fx.Text(new Rect(x + 4f * s, ry, nameW, rh), Fit(row.Name, chars) + " (this)", small, TextAnchor.MiddleLeft, Fx.Dim, false);
+				else if (Fx.Toggle(new Rect(x, ry, nameW, rh), Fit(row.Name, chars), isOn, Fx.Lite, s, false)) ApplyPluginOn(row, !isOn, true);
+				PluginMeter.Counter c = row.Ctr;
+				for (int k = 0; k < 5; k++)
+				{
+					string txt = c == null ? "-" : c.Txt[k];
+					Color col = !isOn ? Fx.Faint : (k == 4 && c != null && c.Ms >= 10f ? Fx.Amber : Fx.Ink);
+					Fx.Text(new Rect(x + nameW + (k < 4 ? k * cw : 4f * cw), ry, k < 4 ? cw : cwm, rh), txt, small, TextAnchor.MiddleRight, col, false);
+				}
+			}
+			if (barW > 0f)
+			{
+				float track = listRect.height;
+				Fx.Fill(new Rect(listRect.xMax - barW + 2f * s, listRect.y, 2f * s, track), Fx.Faint);
+				float th = Mathf.Max(14f * s, track * rowsFit / n);
+				float ty2 = listRect.y + (track - th) * (maxFirst == 0 ? 0f : (float)_firstP / maxFirst);
+				Fx.Fill(new Rect(listRect.xMax - barW + 1f * s, ty2, 4f * s, th), Fx.Dim);
+			}
+			float fy = panel.yMax - footer - 2f * s, fl = Mathf.Max(12f * s, 12f);
+			Fx.Text(new Rect(x, fy, w, fl), "U F L G: Update/Fixed/Late/GUI per s", small, TextAnchor.MiddleLeft, Fx.Dim, false);
+			Fx.Text(new Rect(x, fy + fl, w, fl), "ms: time spent per second", small, TextAnchor.MiddleLeft, Fx.Dim, false);
+			Fx.Text(new Rect(x, fy + 2f * fl, w, fl), "Off stops hooks, not coroutines", small, TextAnchor.MiddleLeft, Fx.Dim, false);
 		}
 
 		// ------------------------------------------------------------------ DPI
@@ -570,6 +729,13 @@ namespace ZeroT.HudDock
 			float ty = panel.y + 34f * s;
 			Fx.TitleRule(panel.x + pad, ty, panel.width - 2f * pad, s);
 			float x = panel.x + pad, w = panel.width - 2f * pad, y = panel.y + 44f * s;
+
+			// ---- tabs: the HUD switches, or every loaded plugin
+			float tabHalf = (w - gap) / 2f;
+			if (Fx.Button(new Rect(x, y, tabHalf, lh), "HUDS", Fx.Lite, _tab.Value == 0, s, false)) { _tab.Value = 0; Config.Save(); }
+			if (Fx.Button(new Rect(x + tabHalf + gap, y, tabHalf, lh), "PLUGINS", Fx.Lite, _tab.Value == 1, s, false)) { _tab.Value = 1; Config.Save(); }
+			y += lh + gap + 2f * s;
+			if (_tab.Value == 1) { DrawPlugins(panel, x, y, w, s, gap, small); return; }
 
 			// ---- hide all / bring back + all on
 			float half = (w - gap) / 2f;

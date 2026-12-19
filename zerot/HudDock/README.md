@@ -11,3 +11,9 @@ It does not patch anything: every plugin already reads a bool from its own BepIn
 Listed: Scene Performance, SmartWardrobe, Anus Physics, CounterThrust, Penis Path Alignment, Move Controls, Thigh Compressor, Penetration Counter, Procedural Slaps, Orifice Dynamics, FastMode, FluidBridge Helper, GiveMeFPS, iamjoi Garments, XRay + Slap, Deeper Plugin, Detached UI Panel, Orgasm Suite, VPB Random Look. More with `Window.ExtraHuds` (`Label|plugin guid|show section|show key|collapsed section|collapsed key;...`).
 
 Build / test: `python zerot/tools/vamdev.py test huddock` (31 logic checks against stand-in plugins registered like BepInEx registers them + the UI check). Not run in VaM.
+
+## Plugins tab
+
+`HUDS | PLUGINS` tabs at the top. **PLUGINS** lists every loaded BepInEx plugin (`Chainloader.PluginInfos`) in a compact list: click a name to switch it **off / on** (its own `General.Active` / `General.Enabled` when it has one, plus the Unity component, so its Update / FixedUpdate / LateUpdate / OnGUI stop; coroutines it started and Harmony patches it installed keep running). Switched-off plugins are remembered (`State.PluginsOff`) and switched off again when they load. The dock itself cannot be switched off here.
+
+Columns: **U F L G** = Update / FixedUpdate / LateUpdate / OnGUI calls per second, **ms** = time spent in those hooks per second (1000 = one full core). The numbers come from a small Harmony wrapper around every such method declared by a MonoBehaviour in the plugin's own assembly; it only counts while the Plugins tab is showing (otherwise it returns at once). `A-Z` / `ms` sort by name or by cost. Settings: `Window.Tab`, `Window.PluginsSortByCost`, `State.PluginsOff`.
