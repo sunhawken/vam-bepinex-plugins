@@ -469,9 +469,9 @@ namespace ZeroT.HudDock
 			if (key != _pHeadKey) { _pHeadKey = key; _pHead = "PLUGINS   " + N(on) + " / " + N(_prows.Count); }
 			float mb = 30f * s;
 			Fx.Section(new Rect(x, y, w - 3f * mb - 2f * gap - 4f * s, 16f * s), _pHead, s);
-			if (Fx.Mini(new Rect(x + w - 3f * mb - 2f * gap, y, mb, 16f * s), "A-Z", s)) { _sortCost.Value = false; _sortCalls.Value = false; SortPlugins(); }
-			if (Fx.Mini(new Rect(x + w - 2f * mb - gap, y, mb, 16f * s), "ms", s)) { _sortCost.Value = true; _sortCalls.Value = false; SortPlugins(); }
-			if (Fx.Mini(new Rect(x + w - mb, y, mb, 16f * s), "Hz", s)) { _sortCalls.Value = true; SortPlugins(); }
+			if (Fx.Mini(new Rect(x + w - 3f * mb - 2f * gap, y, mb, 16f * s), "A-Z", s)) { _sortCost.Value = false; _sortCalls.Value = false; SortPlugins(); Config.Save(); }
+			if (Fx.Mini(new Rect(x + w - 2f * mb - gap, y, mb, 16f * s), "ms", s)) { _sortCost.Value = true; _sortCalls.Value = false; SortPlugins(); Config.Save(); }
+			if (Fx.Mini(new Rect(x + w - mb, y, mb, 16f * s), "Hz", s)) { _sortCalls.Value = true; SortPlugins(); Config.Save(); }
 			y += 20f * s;
 
 			float cw = 27f * s, cwm = 34f * s, rh = 20f * s, footer = Mathf.Max(38f * s, 38f);
