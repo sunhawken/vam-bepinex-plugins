@@ -300,6 +300,28 @@ public static class HudDockScenario
 		m("ApplyPluginOn").Invoke(dock, new object[] { otherRow2, true, true });
 		h.Check(other.enabled && !((string)get(cfg("_pluginsOff"))).Contains("zerot.some.other.plugin"), "...switching it on forgets it");
 
+		// the switches show the real state: a plugin that is switched from outside reads that on the next look, and one that puts itself back is re-switched
+		{
+			var vrow = ((IList)cfg("_prows")).Cast<object>().First(o => (string)o.GetType().GetField("Guid").GetValue(o) == "zerot.some.other.plugin");
+			Func<bool> vOn = () => (bool)vrow.GetType().GetProperty("On").GetValue(vrow, null);
+			other.enabled = true; ((ConfigEntry<bool>)other.Config.Find("General", "Active")).Value = true;
+			h.Check(vOn(), "a plugin that is on reads on");
+			((ConfigEntry<bool>)other.Config.Find("General", "Active")).Value = false;
+			h.Check(!vOn(), "...its own switch flipped from outside reads off at once");
+			((ConfigEntry<bool>)other.Config.Find("General", "Active")).Value = true; other.enabled = false;
+			h.Check(!vOn(), "...and the component disabled from outside reads off at once");
+			other.enabled = true;
+			m("ApplyPluginOn").Invoke(dock, new object[] { vrow, false, true });
+			other.enabled = true;                                       // the plugin puts itself back
+			h.Step(1.0f);
+			dt.GetField("_nextPRefresh", All).SetValue(dock, 0f);
+			m("StepPlugins").Invoke(dock, null);
+			h.Check(!vOn() && !(bool)vrow.GetType().GetField("Stuck").GetValue(vrow), "a plugin that put itself back is switched off again by the dock's read-back");
+			m("ApplyPluginOn").Invoke(dock, new object[] { vrow, true, true });
+			h.Step(1.0f);
+			m("StepPlugins").Invoke(dock, null);
+		}
+
 		// hotkey: None must not throw; the default is F7
 		put(cfg("_hotkey"), KeyCode.None);
 		h.Step(0.2f);

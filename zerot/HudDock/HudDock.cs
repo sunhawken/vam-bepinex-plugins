@@ -378,8 +378,12 @@ namespace ZeroT.HudDock
 			public BaseUnityPlugin Inst;
 			public ConfigEntry<bool> Entry;       // its own General.Active / General.Enabled when it has one
 			public PluginMeter.Counter Ctr;
+			public readonly List<Behaviour> Helpers = new List<Behaviour>();   // other components of the plugin's DLL that were running when it was switched off (put back on with it)
 			public bool Applied, Self;
 			public float Found;
+			public int Want = -1;                 // the state the last click asked for (1 on / 0 off), checked again a moment later; -1 = nothing pending
+			public float WantAt;
+			public bool Retried, Stuck;           // Stuck: the plugin put itself back after the dock switched it (the row is marked)
 			public bool On { get { return Inst != null && Inst.enabled && (Entry == null || Entry.Value); } }
 		}
 
@@ -401,6 +405,7 @@ namespace ZeroT.HudDock
 		{
 			float now = Time.realtimeSinceStartup;
 			PluginMeter.On = _showWindow.Value && !_collapsed.Value && _tab.Value == 1 && string.IsNullOrEmpty(_previewRows.Value);
+			VerifyRows(now);
 			PluginMeter.CapU = Mathf.Max(0f, _capU.Value); PluginMeter.CapL = Mathf.Max(0f, _capL.Value);
 			if (PluginMeter.On || PluginMeter.CapU > 0f || PluginMeter.CapL > 0f) _meter.Step(now);
 			if (now < _nextPRefresh) return;
@@ -469,6 +474,8 @@ namespace ZeroT.HudDock
 				if (r.Self && !on) return;
 				if (r.Entry != null) r.Entry.Value = on;
 				r.Inst.enabled = on;
+				int helpers = SetHelpers(r, on);
+				r.Want = on ? 1 : 0; r.WantAt = Time.realtimeSinceStartup + 0.7f; if (remember) { r.Retried = false; r.Stuck = false; }
 				if (remember)
 				{
 					HashSet<string> off = OffSet();
@@ -477,9 +484,52 @@ namespace ZeroT.HudDock
 					_pluginsOff.Value = string.Join(";", a);
 					Config.Save();
 				}
-				Logger.LogInfo("HUD Dock: plugin " + r.Name + " switched " + (on ? "on" : "off") + (r.Entry != null ? " (its " + r.Entry.Definition.Section + "." + r.Entry.Definition.Key + " + component)" : " (component)") + ", now reads " + (r.On ? "on" : "off"));
+				Logger.LogInfo("HUD Dock: plugin " + r.Name + " switched " + (on ? "on" : "off") + (r.Entry != null ? " (its " + r.Entry.Definition.Section + "." + r.Entry.Definition.Key + " + component" : " (component") + (helpers > 0 ? " + " + helpers + " helper component(s)" : "") + "), now reads " + (r.On ? "on" : "off"));
 			}
 			catch (Exception ex) { Logger.LogWarning("HUD Dock: could not switch " + r.Name + ": " + ex.Message); }
+		}
+
+		// a switch must show what is really happening: a moment after a click the row's real state is read back; a plugin that put itself back
+		// is switched once more, and when it still does not stay the row is marked with a '!' (and the log says so)
+		private void VerifyRows(float now)
+		{
+			for (int i = 0; i < _prows.Count; i++)
+			{
+				PRow r = _prows[i];
+				if (r.Want < 0 || now < r.WantAt) continue;
+				bool want = r.Want == 1;
+				if (r.On == want) { r.Want = -1; r.Stuck = false; continue; }
+				if (!r.Retried) { r.Retried = true; ApplyPluginOn(r, want, false); continue; }
+				r.Want = -1; r.Stuck = true;
+				Logger.LogWarning("HUD Dock: " + r.Name + " did not stay " + (want ? "on" : "off") + " (the plugin put itself back); marked with ! in the list");
+			}
+		}
+
+		// every other component from the plugin's own DLL (helper behaviours it added to this or other objects) goes off with it and comes back with it
+		private int SetHelpers(PRow r, bool on)
+		{
+			int n = 0;
+			if (!on)
+			{
+				r.Helpers.Clear();
+				System.Reflection.Assembly asm = r.Inst.GetType().Assembly;
+				MonoBehaviour[] all = UnityEngine.Object.FindObjectsOfType<MonoBehaviour>();
+				for (int i = 0; i < all.Length; i++)
+				{
+					MonoBehaviour m = all[i];
+					if (m == null || m == r.Inst || m == this || !m.enabled || m.GetType().Assembly != asm || m is BaseUnityPlugin) continue;
+					try { m.enabled = false; r.Helpers.Add(m); n++; } catch { }
+				}
+				return n;
+			}
+			for (int i = 0; i < r.Helpers.Count; i++)
+			{
+				Behaviour b = r.Helpers[i];
+				if (b == null) continue;
+				try { b.enabled = true; n++; } catch { }
+			}
+			r.Helpers.Clear();
+			return n;
 		}
 
 		private void DrawPlugins(Rect panel, float x, float y, float w, float s, float gap, int small)
@@ -523,7 +573,7 @@ namespace ZeroT.HudDock
 				float ry = y + r * rh;
 				bool isOn = row.On;
 				if (row.Self) Fx.Text(new Rect(x + 4f * s, ry, nameW, rh), Fit(row.Name, chars) + " (this)", small, TextAnchor.MiddleLeft, Fx.Dim, false);
-				else if (Fx.Toggle(new Rect(x, ry, nameW, rh), Fit(row.Name, chars), isOn, Fx.Lite, s, false)) ApplyPluginOn(row, !isOn, true);
+				else if (Fx.Toggle(new Rect(x, ry, nameW, rh), Fit(row.Name, chars) + (row.Stuck ? " !" : ""), isOn, row.Stuck ? Fx.Amber : Fx.Lite, s, false)) ApplyPluginOn(row, !isOn, true);
 				PluginMeter.Counter c = row.Ctr;
 				for (int k = 0; k < 5; k++)
 				{

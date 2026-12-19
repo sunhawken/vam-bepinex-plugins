@@ -112,6 +112,8 @@ namespace ZeroT.OrgasmSuite
 			_autoAddOnLoad = Config.Bind("Suite", "AutoAddOnLoad", false, "Add the suite to the Persons of a scene by itself when it loads (and to Persons added later). Off: nothing is attached until you press 'Add to this Person' in the window.");
 			_settle = Config.Bind("Suite", "SettleSeconds", 15f, "After a scene load finishes, wait at least this long before attaching anything: VaM keeps restoring the scene's own plugins for a while after it says loading is done, and a script added in the middle of that crashed VaM.");
 			_quiet = Config.Bind("Suite", "QuietSeconds", 6f, "...and until nothing about the atoms or their plugin slots has changed for this long (changes the suite itself makes do not count).");
+			_disWatchMe = Config.Bind("Suite", "DisableWatchMe", true, "When the suite attaches BodyLanguage to a Person, its Watch Me module is switched off once (its own Enabled checkbox in the plugin's UI turns it back on; the suite does not fight that).");
+			_disPoseMe = Config.Bind("Suite", "DisablePoseMe", true, "When the suite attaches BodyLanguage to a Person, its Pose Me module is switched off once (its own Enabled checkbox in the plugin's UI turns it back on; the suite does not fight that).");
 			_showWindow = Config.Bind("Window", "Show", true, "Show the in-game Orgasm Suite window.");
 			_collapsed = Config.Bind("Window", "Collapsed", false, "Collapse the window to its title bar.");
 			_scale = Config.Bind("Window", "Scale", 1.0f, "Extra scale multiplier applied on top of DPI (S- / S+).");
@@ -373,6 +375,35 @@ namespace ZeroT.OrgasmSuite
 
 		// the plugin scripts on an Atom, from its storable ids ("plugin#N_Type"): far cheaper than walking the whole hierarchy of a Person.
 		// Looked up once per atom per scan.
+		private ConfigEntry<bool> _disWatchMe, _disPoseMe;
+		private readonly HashSet<string> _blDefaulted = new HashSet<string>();
+
+		// BodyLanguage's Watch Me / Pose Me start off (once per attach, a while after the scripts have come up so their Init is done)
+		private void ApplyBlDefaults(Atom a, MVRPluginManager mgr, bool lite, bool on)
+		{
+			if (lite || !on) { _blDefaulted.Remove(a.uid); return; }
+			if (_blDefaulted.Contains(a.uid) || (!_disWatchMe.Value && !_disPoseMe.Value)) return;
+			if (OurSlot(mgr, Full) == null || Instance(a, Full) == null) return;
+			float t;
+			if (!_attachedAt.TryGetValue(a.uid + "|" + Full.Key, out t) || Time.realtimeSinceStartup - t < 10f) return;
+			List<MVRScript> all = ScriptsOf(a);
+			for (int i = 0; i < all.Count; i++)
+			{
+				MVRScript m = all[i];
+				if (m == null) continue;
+				string n = m.GetType().Name;
+				bool off = (n == "WatchMe" && _disWatchMe.Value) || (n == "PoseMe" && _disPoseMe.Value);
+				if (!off) continue;
+				try
+				{
+					if (m.enabledJSON != null) m.enabledJSON.val = false; else m.enabled = false;
+					Logger.LogInfo("Orgasm Suite: " + n + " switched off on " + a.uid + " (BodyLanguage default)");
+				}
+				catch (Exception e) { Logger.LogWarning("Orgasm Suite: could not switch " + n + " off on " + a.uid + ": " + e.Message); }
+			}
+			_blDefaulted.Add(a.uid);
+		}
+
 		private readonly Dictionary<Atom, List<MVRScript>> _scripts = new Dictionary<Atom, List<MVRScript>>();
 
 		private List<MVRScript> ScriptsOf(Atom atom)
@@ -509,6 +540,7 @@ namespace ZeroT.OrgasmSuite
 				bool wantFull = on && !lite && BodyLanguageFree(a, out why);
 				attachedOne = Apply(a, mgr, lite ? Lite : Full, on && (lite || wantFull), ref attachedOne, out s); st.AppendLine((lite ? Lite : Full).Label + ": " + s);
 				if (!lite && on && !wantFull) st.AppendLine("  " + why);
+				ApplyBlDefaults(a, mgr, lite, wantFull);
 				attachedOne = Apply(a, mgr, lite ? Full : Lite, false, ref attachedOne, out s);
 				attachedOne = Apply(a, mgr, Sexy, on && cfg.Fluids, ref attachedOne, out s); st.AppendLine(Sexy.Label + ": " + s);
 				attachedOne = Apply(a, mgr, Bridge, needBridge, ref attachedOne, out s); st.AppendLine(Bridge.Label + ": " + s);
@@ -799,7 +831,7 @@ namespace ZeroT.OrgasmSuite
 			if (_removeQueue.Count == 0)
 			{
 				_removing = false;
-				_scripts.Clear(); _pushed.Clear(); _collisionPushed.Clear(); _attachedAt.Clear(); _blTrack.Clear(); _rl.Clear();
+				_scripts.Clear(); _pushed.Clear(); _collisionPushed.Clear(); _attachedAt.Clear(); _blTrack.Clear(); _rl.Clear(); _blDefaulted.Clear();
 				_nextScan = now + 1f;
 				SavePeople();
 				Logger.LogInfo("Orgasm Suite: " + _removeLabel + " done: " + _removedCount + " script(s) taken off.");
