@@ -88,7 +88,6 @@ namespace ZeroT.HudDock
 			_targets.Add(T("Orifice Dynamics", "skynet.orificedynamics.standalone", "Window", "Show", "Window", "Collapsed"));
 			_targets.Add(T("FastMode", "zerot.vamfastmode", "Window", "Show", "Window", "Collapsed"));
 			_targets.Add(T("FluidBridge Helper", "zerot.fluidbridge.helper", "Window", "Show", "Window", "Collapsed"));
-			_targets.Add(T("iamjoi Garments", "zerot.iamjoi.garments.standalone", "Window", "Show", "Window", "Collapsed"));
 			_targets.Add(T("XRay + Slap", "zerot.xrayslapstandalone", "Window", "Show", "Window", "Collapsed"));
 			_targets.Add(T("Deeper Plugin", "com.zerot.deeperplugin.standalone", "Window", "Show", "Window", "Collapsed"));
 			_targets.Add(T("Detached UI Panel", "zero.vam.detached-ui-panel", "Window", "Show", "Window", "Collapsed"));

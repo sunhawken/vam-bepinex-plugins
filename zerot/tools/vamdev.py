@@ -35,7 +35,6 @@ P = {
     'smartwardrobe': ('SmartWardrobeUi91/SmartWardrobeUi91.csproj', 'Bplus.SmartWardrobeStandalone.9.1.0.dll', None),
     'xrayslap': ('XRaySlap10/ZeroT.XRaySlapStandalone.1.0.0.csproj', 'ZeroT.XRaySlapStandalone.dll', 'ZeroT.XRaySlapStandalone.1.0.0.dll'),
     'counterthrust': ('CounterThrust/Hasno.CounterThrustStandalone.4.2.4.csproj', 'Hasno.CounterThrustStandalone.4.2.4.dll', None),
-    'iamjoi': ('IamjoiGarments/ZeroT.IamjoiGarmentsStandalone.1.1.0.SmallUI.csproj', 'ZeroT.IamjoiGarmentsStandalone.dll', 'ZeroT.IamjoiGarmentsStandalone.1.1.0.SmallUI.dll'),
     'orifice': ('OrificeDynamicsStandalone/OrificeDynamicsStandalone.csproj', 'Skynet.OrificeDynamicsStandalone.1.0.0.dll', None),
     'fluidbridge': ('FluidBridgeHelper/ZeroT.FluidBridgeHelper.1.1.0.csproj', 'ZeroT.FluidBridgeHelper.1.1.0.dll', None),
     'anus': ('AnusPhysicsControl/Charlestone.AnusPhysicsControlStandalone.1.2.0.csproj', 'Charlestone.AnusPhysicsControlStandalone.1.2.0.dll', None),
@@ -79,7 +78,7 @@ P = {
 # plugins whose logic scenario exists in VamSim/Scenarios.cs (others get the generic smoke run only if they are headless)
 HEADLESS = {'orifice', 'browserassist', 'givemefps', 'musicvfx', 'colliderfit', 'forcerodsync', 'errorsilencer', 'hudclickshield', 'huddock', 'orgasmsuite', 'shakeit', 'autoflutterhip', 'forcepersoncache', 'clothingbackface', 'zajeshufflehelper', 'appearanceloaderhelper', 'controllersappearance', 'uxplushelper', 'personguard', 'microphysics', 'bodyweight', 'extraautogenitals', 'decalmakerhelper', 'bodylanguagehelper', 'uiassisthelper', 'qvaroappearancebridge'}
 HELPERS = {'forcerodsync', 'decalmakerhelper', 'bodylanguagehelper', 'uiassisthelper', 'uxplushelper', 'appearanceloaderhelper', 'zajeshufflehelper'}   # Harmony helpers: need the script assemblies from `simtargets`
-UI_PLUGINS = {'browserassist', 'musicvfx', 'colliderfit', 'givemefps', 'sceneperformance', 'deeper', 'movecontrols', 'smartwardrobe', 'xrayslap', 'counterthrust', 'iamjoi', 'orifice',
+UI_PLUGINS = {'browserassist', 'musicvfx', 'colliderfit', 'givemefps', 'sceneperformance', 'deeper', 'movecontrols', 'smartwardrobe', 'xrayslap', 'counterthrust', 'orifice',
               'fluidbridge', 'anus', 'penetrationcounter', 'ppa', 'slaps', 'vpbrandomlook', 'orgasmsuite', 'huddock'}
 
 
