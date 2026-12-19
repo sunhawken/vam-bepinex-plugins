@@ -313,7 +313,7 @@ namespace ZeroT.HudDock
 		private ConfigEntry<string> _extra, _previewRows, _state, _sceneAtoms, _previewAtoms;
 		private ConfigEntry<KeyCode> _hotkey;
 		private ConfigEntry<int> _tab;
-		private ConfigEntry<bool> _sortCost;
+		private ConfigEntry<bool> _sortCost, _sortCalls;
 		private ConfigEntry<string> _pluginsOff;
 
 		private ConfigEntry<bool> _lockScene;
@@ -344,6 +344,7 @@ namespace ZeroT.HudDock
 			_tab = Config.Bind("Window", "Tab", 0, "0 = HUDS list, 1 = PLUGINS list (every loaded BepInEx plugin: on / off + how often its hooks run).");
 			_sortCost = Config.Bind("Window", "PluginsSortByCost", false, "Plugins tab: sort by time spent instead of by name.");
 			_lockScene = Config.Bind("Window", "LockSceneOverDock", true, "While the mouse is over the dock the scene does not move: the wheel scrolls the dock (no camera zoom), right / middle drag does not orbit or pan, and clicks do not reach the scene behind.");
+			_sortCalls = Config.Bind("Window", "PluginsSortByCalls", true, "Plugins tab: sort by hook calls per second (highest polling first). Wins over PluginsSortByCost.");
 			_pluginsOff = Config.Bind("State", "PluginsOff", "", "GUIDs of plugins switched off in the Plugins tab, ';' separated; switched off again when they load.");
 			_state = Config.Bind("State", "Saved", "", "What was showing when Hide all was pressed.");
 			_hiddenCfg = Config.Bind("State", "Hidden", false, "Hide all is active.");
@@ -434,7 +435,8 @@ namespace ZeroT.HudDock
 
 		private void SortPlugins()
 		{
-			if (_sortCost.Value) _prows.Sort((a, b) => { float ma = a.Ctr == null ? -1f : a.Ctr.Ms, mb = b.Ctr == null ? -1f : b.Ctr.Ms; int c = mb.CompareTo(ma); return c != 0 ? c : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
+			if (_sortCalls.Value) _prows.Sort((a, b) => { float ca = a.Ctr == null ? -1f : a.Ctr.Rate[0] + a.Ctr.Rate[1] + a.Ctr.Rate[2] + a.Ctr.Rate[3], cb = b.Ctr == null ? -1f : b.Ctr.Rate[0] + b.Ctr.Rate[1] + b.Ctr.Rate[2] + b.Ctr.Rate[3]; int c = cb.CompareTo(ca); if (c != 0) return c; float ma = a.Ctr == null ? -1f : a.Ctr.Ms, mb = b.Ctr == null ? -1f : b.Ctr.Ms; c = mb.CompareTo(ma); return c != 0 ? c : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
+			else if (_sortCost.Value) _prows.Sort((a, b) => { float ma = a.Ctr == null ? -1f : a.Ctr.Ms, mb = b.Ctr == null ? -1f : b.Ctr.Ms; int c = mb.CompareTo(ma); return c != 0 ? c : string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase); });
 			else _prows.Sort((a, b) => string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase));
 		}
 
@@ -466,9 +468,10 @@ namespace ZeroT.HudDock
 			string key = on + "/" + _prows.Count;
 			if (key != _pHeadKey) { _pHeadKey = key; _pHead = "PLUGINS   " + N(on) + " / " + N(_prows.Count); }
 			float mb = 30f * s;
-			Fx.Section(new Rect(x, y, w - 2f * mb - gap - 4f * s, 16f * s), _pHead, s);
-			if (Fx.Mini(new Rect(x + w - 2f * mb - gap, y, mb, 16f * s), "A-Z", s)) { _sortCost.Value = false; SortPlugins(); }
-			if (Fx.Mini(new Rect(x + w - mb, y, mb, 16f * s), "ms", s)) { _sortCost.Value = true; SortPlugins(); }
+			Fx.Section(new Rect(x, y, w - 3f * mb - 2f * gap - 4f * s, 16f * s), _pHead, s);
+			if (Fx.Mini(new Rect(x + w - 3f * mb - 2f * gap, y, mb, 16f * s), "A-Z", s)) { _sortCost.Value = false; _sortCalls.Value = false; SortPlugins(); }
+			if (Fx.Mini(new Rect(x + w - 2f * mb - gap, y, mb, 16f * s), "ms", s)) { _sortCost.Value = true; _sortCalls.Value = false; SortPlugins(); }
+			if (Fx.Mini(new Rect(x + w - mb, y, mb, 16f * s), "Hz", s)) { _sortCalls.Value = true; SortPlugins(); }
 			y += 20f * s;
 
 			float cw = 27f * s, cwm = 34f * s, rh = 20f * s, footer = Mathf.Max(38f * s, 38f);

@@ -263,7 +263,7 @@ public static class HudDockScenario
 		dt.GetField("_atomButtonsFor", All).SetValue(dock, null);
 
 		// the Plugins tab: sorting, the off list put back at the next start, the dock cannot switch itself off
-		put(cfg("_sortCost"), false);
+		put(cfg("_sortCost"), false); put(cfg("_sortCalls"), false);
 		dt.GetField("_nextPRefresh", All).SetValue(dock, 0f);
 		h.Step(0.1f);
 		m("StepPlugins").Invoke(dock, null);
