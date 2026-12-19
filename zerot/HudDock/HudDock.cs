@@ -316,6 +316,7 @@ namespace ZeroT.HudDock
 		private ConfigEntry<bool> _sortCost;
 		private ConfigEntry<string> _pluginsOff;
 
+		private ConfigEntry<bool> _lockScene;
 		private Rect _win = new Rect(20f, 60f, 290f, 660f);
 		private bool _dragging, _resizing;
 		private Vector2 _dragStartMouse, _dragStartPos, _resizeStartMouse, _resizeStartSize;
@@ -342,11 +343,14 @@ namespace ZeroT.HudDock
 			_previewRows = Config.Bind("Window", "PreviewRows", "", "For screenshots: fake rows 'Label:visible:collapsed,...' (1 / 0). Empty = the real plugins.");
 			_tab = Config.Bind("Window", "Tab", 0, "0 = HUDS list, 1 = PLUGINS list (every loaded BepInEx plugin: on / off + how often its hooks run).");
 			_sortCost = Config.Bind("Window", "PluginsSortByCost", false, "Plugins tab: sort by time spent instead of by name.");
+			_lockScene = Config.Bind("Window", "LockSceneOverDock", true, "While the mouse is over the dock the scene does not move: the wheel scrolls the dock (no camera zoom), right / middle drag does not orbit or pan, and clicks do not reach the scene behind.");
 			_pluginsOff = Config.Bind("State", "PluginsOff", "", "GUIDs of plugins switched off in the Plugins tab, ';' separated; switched off again when they load.");
 			_state = Config.Bind("State", "Saved", "", "What was showing when Hide all was pressed.");
 			_hiddenCfg = Config.Bind("State", "Hidden", false, "Hide all is active.");
 			_memory = Config.Bind("State", "Memory", "", "Remembered On / Off, shown and collapsed state of every row (label=shown,on,collapsed with 1 / 0 / -), put back when the plugin loads.");
 			_order = Config.Bind("State", "Order", "", "The order of the list, set by dragging a row by its grip (labels separated by |). Saved on every drop.");
+			SceneLock.Enabled = _lockScene.Value;
+			try { SceneLock.Install(new HarmonyLib.Harmony("com.zerot.huddock.scenelock")); } catch { }
 			LoadMemory();
 			_saved = _state.Value ?? "";
 			_hidden = _hiddenCfg.Value;
@@ -356,6 +360,7 @@ namespace ZeroT.HudDock
 
 		private void Update()
 		{
+			if (_lockScene != null) SceneLock.Enabled = _lockScene.Value;
 			if (_hotkey != null && _hotkey.Value != KeyCode.None && Input.GetKeyDown(_hotkey.Value)) { _showWindow.Value = !_showWindow.Value; Config.Save(); }
 			if (Time.frameCount % 30 == 0) for (int i = 0; i < _targets.Count; i++) { Resolve(_targets[i]); Restore(_targets[i]); }
 			StepPlugins();
@@ -397,10 +402,14 @@ namespace ZeroT.HudDock
 			try
 			{
 				HashSet<string> off = null;
+				// a plugin that already has a row on the HUDS tab is managed there, not listed twice
+				HashSet<string> inHuds = new HashSet<string>();
+				for (int i = 0; i < _targets.Count; i++) { if (!string.IsNullOrEmpty(_targets[i].Guid)) inHuds.Add(_targets[i].Guid); }
+				_prows.RemoveAll(r => inHuds.Contains(r.Guid));
 				foreach (KeyValuePair<string, PluginInfo> kv in Chainloader.PluginInfos)
 				{
 					PluginInfo info = kv.Value;
-					if (info == null || info.Instance == null) continue;
+					if (info == null || info.Instance == null || inHuds.Contains(kv.Key)) continue;
 					PRow row = _prows.Find(r => r.Guid == kv.Key);
 					if (row == null)
 					{
@@ -603,12 +612,12 @@ namespace ZeroT.HudDock
 
 		private void OnGUI()
 		{
-			if (_showWindow == null || !_showWindow.Value) return;
+			if (_showWindow == null || !_showWindow.Value) { SceneLock.Clear(); return; }
 			// explicit rectangles only (no IMGUI layout): the Layout pass and key / move events have nothing to draw or answer
 			EventType et = Event.current.type;
 			if (et != EventType.Repaint && et != EventType.MouseDown && et != EventType.MouseUp && et != EventType.MouseDrag && et != EventType.ScrollWheel) return;
 			if (_ext == null) _ext = new ZeroT.UiKit.RlImguiExternal(this, "Window", "HUD Dock");
-			if (_ext.Run(DrawExternal)) return;
+			if (_ext.Run(DrawExternal)) { SceneLock.Clear(); return; }
 			float scale = DpiScale() * Mathf.Clamp(_scale.Value, 0.3f, 2.5f);
 			bool collapsed = _collapsed.Value;
 			float w = _win.width * scale;
@@ -618,6 +627,7 @@ namespace ZeroT.HudDock
 			_win.y = Mathf.Clamp(_win.y, 0f, Mathf.Max(0f, Screen.height - 24f));
 			_home.End(ref _win);
 			Rect panel = new Rect(_win.x, _win.y, w, h);
+			SceneLock.Publish(panel);
 			Fx.Window(panel, scale, collapsed);
 			DrawWindow(panel, scale, collapsed);
 		}

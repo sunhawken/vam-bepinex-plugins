@@ -277,22 +277,28 @@ public static class HudDockScenario
 			m("ApplyPluginOn").Invoke(dock, new object[] { selfRow, false, true });
 			h.Check(dock.enabled, "Plugins tab: the dock refuses to switch itself off");
 		}
-		var lateRow = rows.Cast<object>().First(o => (string)o.GetType().GetField("Guid").GetValue(o) == "zerot.fluidbridge.helper");
-		m("ApplyPluginOn").Invoke(dock, new object[] { lateRow, false, true });
-		bool lateOff = !late.enabled && !(bool)((ConfigEntry<bool>)late.Config.Find("General", "Active")).Value;
-		h.Check(lateOff && ((string)get(cfg("_pluginsOff"))).Contains("zerot.fluidbridge.helper"), "Plugins tab: off = component + its General.Active, remembered in State.PluginsOff");
+		h.Check(!rows.Cast<object>().Any(o => (string)o.GetType().GetField("Guid").GetValue(o) == "zerot.fluidbridge.helper" || (string)o.GetType().GetField("Guid").GetValue(o) == "zerot.vamfastmode"), "Plugins tab: a plugin that has a HUDS row is not listed again");
+		var other = Fake("zerot.some.other.plugin", "Window", "Show", "Window", "Collapsed", true, false);
+		rows.Clear();
+		dt.GetField("_nextPRefresh", All).SetValue(dock, 0f);
+		m("StepPlugins").Invoke(dock, null);
+		rows = (IList)cfg("_prows");
+		var otherRow = rows.Cast<object>().First(o => (string)o.GetType().GetField("Guid").GetValue(o) == "zerot.some.other.plugin");
+		m("ApplyPluginOn").Invoke(dock, new object[] { otherRow, false, true });
+		bool otherOff = !other.enabled && !(bool)((ConfigEntry<bool>)other.Config.Find("General", "Active")).Value;
+		h.Check(otherOff && ((string)get(cfg("_pluginsOff"))).Contains("zerot.some.other.plugin"), "Plugins tab: off = component + its General.Active, remembered in State.PluginsOff");
 		// next start: the plugin is up again, the dock switches it off again once it has had a moment
-		late.enabled = true; ((ConfigEntry<bool>)late.Config.Find("General", "Active")).Value = true;
+		other.enabled = true; ((ConfigEntry<bool>)other.Config.Find("General", "Active")).Value = true;
 		rows.Clear();
 		dt.GetField("_nextPRefresh", All).SetValue(dock, 0f);
 		m("StepPlugins").Invoke(dock, null);
 		h.Step(2f);
 		dt.GetField("_nextPRefresh", All).SetValue(dock, 0f);
 		m("StepPlugins").Invoke(dock, null);
-		h.Check(!late.enabled, "...and it is switched off again when it loads with the dock (the remembered off list)");
-		var lateRow2 = ((IList)cfg("_prows")).Cast<object>().First(o => (string)o.GetType().GetField("Guid").GetValue(o) == "zerot.fluidbridge.helper");
-		m("ApplyPluginOn").Invoke(dock, new object[] { lateRow2, true, true });
-		h.Check(late.enabled && !((string)get(cfg("_pluginsOff"))).Contains("zerot.fluidbridge.helper"), "...switching it on forgets it");
+		h.Check(!other.enabled, "...and it is switched off again when it loads with the dock (the remembered off list)");
+		var otherRow2 = ((IList)cfg("_prows")).Cast<object>().First(o => (string)o.GetType().GetField("Guid").GetValue(o) == "zerot.some.other.plugin");
+		m("ApplyPluginOn").Invoke(dock, new object[] { otherRow2, true, true });
+		h.Check(other.enabled && !((string)get(cfg("_pluginsOff"))).Contains("zerot.some.other.plugin"), "...switching it on forgets it");
 
 		// hotkey: None must not throw; the default is F7
 		put(cfg("_hotkey"), KeyCode.None);

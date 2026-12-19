@@ -125,7 +125,9 @@ public static class HudDockRealScenario
 			dt.GetField("_nextPRefresh", All).SetValue(dock, 0f);
 			h.Step(2.5f);
 			var prows = (IList)dt.GetField("_prows", All).GetValue(dock);
-			h.Check(prows.Count >= loaded.Count && prows.Count > 0, "Plugins tab lists the loaded plugins (" + prows.Count + " rows for " + loaded.Count + " plugins)");
+			var hudGuids = new System.Collections.Generic.HashSet<string>(((IList)dt.GetField("_targets", All).GetValue(dock)).Cast<object>().Select(o => (string)fld(o, "Guid")));
+			bool noDup = !prows.Cast<object>().Any(o => hudGuids.Contains((string)fld(o, "Guid")));
+			h.Check(prows.Count > 0 && noDup, "Plugins tab lists the loaded plugins that are not on the HUDS tab (" + prows.Count + " rows, none of them a HUDS row)");
 			object pr = null;
 			foreach (var o in prows) { var gid = (string)fld(o, "Guid"); if (gid != "com.zerot.huddock" && (bool)prop(o, "On")) { pr = o; break; } }
 			if (pr != null)
