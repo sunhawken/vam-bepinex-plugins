@@ -324,6 +324,8 @@ namespace ZeroT.VpbRandomLook
         private void OnGUI()
         {
             if (_showWindow == null || !_showWindow.Value) return;
+            // explicit rectangles only (no IMGUI layout): the Layout pass has nothing to draw or answer (keys, mouse and the repaint still come through for the text field)
+            if (Event.current.type == EventType.Layout) return;
             if (rlExt == null) rlExt = new ZeroT.UiKit.RlImguiExternal(this, "Window", "VPB Random Look");
             if (rlExt.Run(DrawExternal)) return;
 
