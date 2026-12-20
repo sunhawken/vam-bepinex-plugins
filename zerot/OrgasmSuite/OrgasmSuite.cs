@@ -17,10 +17,13 @@ namespace ZeroT.OrgasmSuite
 	// One BepInEx plugin that carries the original VaM scripts (SexyFluids, BodyLanguage + BodyLanguage Lite with their HUDs, FluidBridge,
 	// AutoTremble, ZajeShuffle) as embedded files, puts them under Custom/Scripts/ZeroT/OrgasmSuite and attaches them to every Person
 	// through VaM's own plugin manager. The window switches each Person between BodyLanguage Lite and BodyLanguage and turns the parts on/off.
-	[BepInPlugin(PluginGuid, "Orgasm Suite", "1.0.0")]
+	[BepInPlugin(PluginGuid, "Orgasm Suite", PluginVersion)]
 	public sealed class OrgasmSuitePlugin : BaseUnityPlugin
 	{
 		public const string PluginGuid = "com.zerot.orgasmsuite";
+		// Orgasm Suite family version (see OrgasmSuite/VERSIONS.md); the scripts below are the source packages this build was made from
+		public const string PluginVersion = "1.3.0";
+		public const string ScriptVersions = "BodyLanguage Lite 38, BodyLanguage 73, SexyFluids 20, FluidBridge 28 (patched .27), AutoTremble 2, ZajeShuffle 6, StimulationHUD 2";
 		public const string Root = "Custom/Scripts/ZeroT/OrgasmSuite/";
 		private const int SoftFlag = 0x40000000;
 
@@ -103,6 +106,7 @@ namespace ZeroT.OrgasmSuite
 
 		private void Awake()
 		{
+			Logger.LogInfo("Orgasm Suite " + PluginVersion + " (scripts: " + ScriptVersions + ")");
 			_active = Config.Bind("Suite", "Active", true, "Master switch (the HUD Dock's ON / OFF button): off removes every suite script from the Persons and from CoreControl and attaches nothing; each Person's choices are kept and come back when it is switched on again.");
 			_active.SettingChanged += delegate { PersonCfg.GlobalOn = _active.Value; _nextScan = 0f; _pushed.Clear(); _collisionPushed.Clear(); };
 			PersonCfg.GlobalOn = _active.Value;

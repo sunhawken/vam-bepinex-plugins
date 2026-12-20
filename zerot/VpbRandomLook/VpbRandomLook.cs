@@ -28,7 +28,7 @@ namespace ZeroT.VpbRandomLook
     /// There is deliberately no locking here; all state is touched from the Unity main thread only.
     /// </para>
     /// </summary>
-    [BepInPlugin(PluginGuid, "VPB Random Look", "1.0.0")]
+    [BepInPlugin(PluginGuid, "VPB Random Look", "1.1.0")]
     public sealed class VpbRandomLookPlugin : BaseUnityPlugin
     {
         public const string PluginGuid = "com.zerot.vpbrandomlook";

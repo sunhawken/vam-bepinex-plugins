@@ -1,0 +1,37 @@
+# Orgasm Suite family - versions
+
+Family release **osuite-1.3.0** (git tag `osuite-1.3.0`). Each plugin carries its own version in its `[BepInPlugin]` attribute (shown in
+`BepInEx/LogOutput.log` at start-up; the suite also logs `Orgasm Suite 1.3.0 (scripts: ...)`).
+
+## Plugins (BepInEx DLLs)
+
+| Plugin | GUID | Version | Role |
+|---|---|---|---|
+| Orgasm Suite (`ZeroT.OrgasmSuite.dll`) | `com.zerot.orgasmsuite` | **1.3.0** | host: attaches the embedded scripts below to every Person, window, per-Person switches, Random look hook |
+| VPB Random Look (`VpbRandomLook.dll`) | `com.zerot.vpbrandomlook` | **1.1.0** | one-button random look; its `RandomLookFor(uid)` is what the suite presses on orgasm |
+| FluidBridge Helper (`ZeroT.FluidBridgeHelper.1.1.0.dll`) | `zerot.fluidbridge.helper` | **1.1.0** | headless helper for the standalone FluidBridge v27 script (window skin / Active follow) |
+| BodyLanguage Helper (`ZeroT.BodyLanguageHelper.dll`) | `com.zerot.bodylanguage.helper` | **1.0.0** | headless BodyLanguage Lite / ArousalHUD speed patches |
+| ZajeShuffle Helper (`ZeroT.ZajeShuffleHelper.dll`) | `com.zerot.zajeshuffle.helper` | **1.0.0** | headless ZajeShuffle (shuffle action, grid label, skip list) |
+
+## Scripts embedded in the Orgasm Suite DLL (source packages; not stored in git)
+
+| Script | Source package | Notes |
+|---|---|---|
+| BodyLanguage Lite + ArousalHUD | `CheesyFX.BodyLanguage_Lite.38` | Watch Me / Pose Me defaults off (suite config) |
+| BodyLanguage (full) + StimulationHUD | `CheesyFX.BodyLanguage.73`, `ZeroT.StimulationHUD.2` | women only |
+| SexyFluids | `Foost.SexyFluids.20` | shader bundle gets a fixed file name |
+| FluidBridge | `ZeroT.FluidBridge.27` -> **v28** (patched) | orgasm hooks, per-Person files, gender check, random look |
+| AutoTremble | `DBP.AutoTremble.2` | "Target Self" + default preset |
+| ZajeShuffle | `ZeroT.ZajeShuffle.6` | one instance on CoreControl |
+
+## Orgasm Suite changelog
+
+- **1.3.0** (2026-12-19): Watch Me / Pose Me switched off by default (`Suite.DisableWatchMe`, `Suite.DisablePoseMe`); start-up log line with versions.
+- **1.2.0** (2026-12-15): BodyLanguage null-ref guards (orgasm, moan library, Gaze, Ahegao, PoseMe), ZajeShuffle switch enforced every scan.
+- **1.1.0** (2026-11-29/30): Random look on orgasm (switch, delay, cooldown, live counter), women-only BodyLanguage, build finds source packages anywhere.
+- **1.0.0** (2026-10-12/13): one plugin carrying all scripts, precompiled assemblies, settle-before-attach, per-Person engine switches, Suite.Active really off, Auto-add on scene load.
+
+## VPB Random Look changelog
+
+- **1.1.0**: Layout-pass skip (less IMGUI cost), `RandomLookFor(uid)` used by the suite, Close All / Create Gallery buttons.
+- **1.0.0**: one-button random female look.
