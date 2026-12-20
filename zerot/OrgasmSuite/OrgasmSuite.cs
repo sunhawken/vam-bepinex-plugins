@@ -1,3 +1,4 @@
+using SimpleJSON;
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -22,7 +23,7 @@ namespace ZeroT.OrgasmSuite
 	{
 		public const string PluginGuid = "com.zerot.orgasmsuite";
 		// Orgasm Suite family version (see OrgasmSuite/VERSIONS.md); the scripts below are the source packages this build was made from
-		public const string PluginVersion = "1.7.0";
+		public const string PluginVersion = "1.8.0";
 		public const string ScriptVersions = "BodyLanguage Lite 38, BodyLanguage 73, SexyFluids 20, FluidBridge 28 (patched .27), AutoTremble 2, ZajeShuffle 6, StimulationHUD 2";
 		public const string Root = "Custom/Scripts/ZeroT/OrgasmSuite/";
 		private const int SoftFlag = 0x40000000;
@@ -107,6 +108,7 @@ namespace ZeroT.OrgasmSuite
 		private void Awake()
 		{
 			Logger.LogInfo("Orgasm Suite " + PluginVersion + " (scripts: " + ScriptVersions + ")");
+			_replaceVar = Config.Bind("Suite", "ReplaceVarVersions", true, "When a Person already carries the .var version of a script the suite also carries (BodyLanguage, BodyLanguage Lite, SexyFluids, FluidBridge, AutoTremble, ZajeShuffle, the HUDs), take the .var plugin off and put the suite's own version on, with the .var instance's settings carried over. Off: the .var version is left alone and used as it is.");
 			_perfLog = Config.Bind("Suite", "PerfLog", false, "Log the average milliseconds per frame the suite itself spends (Update / OnGUI) every 10 seconds. For finding what costs FPS.");
 			_active = Config.Bind("Suite", "Active", true, "Master switch (the HUD Dock's ON / OFF button): off removes every suite script from the Persons and from CoreControl and attaches nothing; each Person's choices are kept and come back when it is switched on again.");
 			_active.SettingChanged += delegate { PersonCfg.GlobalOn = _active.Value; _nextScan = 0f; _pushed.Clear(); _collisionPushed.Clear(); };
@@ -380,7 +382,7 @@ namespace ZeroT.OrgasmSuite
 
 		// the plugin scripts on an Atom, from its storable ids ("plugin#N_Type"): far cheaper than walking the whole hierarchy of a Person.
 		// Looked up once per atom per scan.
-		private ConfigEntry<bool> _disWatchMe, _disPoseMe;
+		private ConfigEntry<bool> _disWatchMe, _disPoseMe, _replaceVar;
 		private readonly HashSet<string> _blDefaulted = new HashSet<string>();
 
 		// BodyLanguage's Watch Me / Pose Me start off (once per attach, a while after the scripts have come up so their Init is done)
@@ -1018,6 +1020,13 @@ namespace ZeroT.OrgasmSuite
 			}
 			if (slot == null)
 			{
+				if ((inst != null || ext) && _replaceVar != null && _replaceVar.Value)
+				{
+					if (alreadyDidOne) { status = "the .var version will be replaced next"; return alreadyDidOne; }
+					string rs;
+					if (ReplaceForeign(atom, mgr, c, out rs)) { status = rs; return true; }
+					status = rs; return alreadyDidOne;
+				}
 				if (inst != null || ext) { status = "using the one already on " + atom.uid + " (not ours)"; return alreadyDidOne; }
 				if (alreadyDidOne) { status = "queued"; return alreadyDidOne; }
 				try
@@ -1049,7 +1058,73 @@ namespace ZeroT.OrgasmSuite
 			}
 			if (!inst.enabled) { try { inst.enabled = true; } catch { } }
 			status = "running";
+			RestoreCarried(atom, c, inst, key);
 			return alreadyDidOne;
+		}
+
+		// ------------------------------------------------------------------ replacing a scene's own .var version of a script
+		// The .var plugin's settings are read first (its own JSON), the slot is removed, the suite's version is attached on the next scan and the
+		// settings are put back once its Init is done. The two never run side by side (that is what used to double the cost and the physics).
+		private readonly Dictionary<string, JSONClass> _carry = new Dictionary<string, JSONClass>();
+
+		private bool ReplaceForeign(Atom atom, MVRPluginManager mgr, Comp c, out string status)
+		{
+			status = "using the one already on " + atom.uid + " (could not find its slot to replace)";
+			MVRPlugin victim = null;
+			foreach (MVRPlugin p in SlotsOf(mgr))
+			{
+				string u = UrlOf(p).Replace('\\', '/');
+				if (UrlIs(u, c)) continue;
+				for (int e = 0; e < c.Ext.Length && victim == null; e++)
+					if (u.EndsWith("/" + c.Ext[e], StringComparison.OrdinalIgnoreCase)) victim = p;
+				if (victim != null) break;
+			}
+			if (victim == null) return false;
+			try
+			{
+				string key = atom.uid + "|" + c.Key;
+				MVRScript old = Instance(atom, c);
+				if (old != null)
+				{
+					JSONClass j = old.GetJSON(true, true, false);
+					if (j != null) { try { TrimCarried(j); } catch (MissingMethodException) { } _carry[key] = j; }
+				}
+				Logger.LogInfo("Orgasm Suite: replacing the .var " + c.Label + " on " + atom.uid + " (" + UrlOf(victim) + ") with the suite's own version");
+				mgr.RemovePluginWithUID(victim.uid);
+				_scripts.Remove(atom);
+				status = "replacing the .var version...";
+				return true;
+			}
+			catch (Exception e)
+			{
+				status = "could not replace the .var version: " + e.Message;
+				Logger.LogWarning("Orgasm Suite: replace " + c.Label + " on " + atom.uid + ": " + e.Message);
+				return false;
+			}
+		}
+
+		// the keys that belong to the slot / the old script, not to its settings (kept out of the carried copy)
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static void TrimCarried(JSONClass j)
+		{
+			try { foreach (string k in new string[] { "id", "enabled", "pluginLabel" }) if (j.HasKey(k)) j.Remove(k); }
+			catch (Exception) { }
+		}
+
+		private void RestoreCarried(Atom atom, Comp c, MVRScript inst, string key)
+		{
+			JSONClass j;
+			if (!_carry.TryGetValue(key, out j)) return;
+			float t;
+			if (!_attachedAt.TryGetValue(key, out t) || Time.realtimeSinceStartup - t < 5f) return;   // let its own Init finish first
+			_carry.Remove(key);
+			try
+			{
+				inst.RestoreFromJSON(j, true, true, null, false);
+				inst.LateRestoreFromJSON(j, true, true, false);
+				Logger.LogInfo("Orgasm Suite: " + c.Label + " on " + atom.uid + ": the settings of the replaced .var version were carried over");
+			}
+			catch (Exception e) { Logger.LogWarning("Orgasm Suite: carrying the settings of " + c.Label + " on " + atom.uid + " over: " + e.Message); }
 		}
 
 		// the window's choices become FluidBridge's own switches (pushed once per change, so the plugin's own UI still works in between)

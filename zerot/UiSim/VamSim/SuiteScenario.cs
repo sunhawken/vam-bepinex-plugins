@@ -170,6 +170,12 @@ public static class SuiteScenario
 		return a.gameObject.GetComponentsInChildren<MVRScript>(true).FirstOrDefault(s => s.GetType().Name == typeName);
 	}
 
+	private static void SetReplaceVar(Harness h, bool on)
+	{
+		var entry = h.Plugin.GetType().GetField("_replaceVar", All).GetValue(h.Plugin);
+		entry.GetType().GetProperty("Value").SetValue(entry, on, null);
+	}
+
 	private static object Cfg(Harness h, string uid)
 	{
 		return h.Plugin.GetType().GetMethod("CfgFor").Invoke(h.Plugin, new object[] { uid });
@@ -601,6 +607,7 @@ public static class SuiteScenario
 
 		// ---- 10. a script somebody else loaded is left alone
 		if (Environment.GetEnvironmentVariable("SUITE_DEBUG") != null) Console.WriteLine("  DEBUG stage 10 errors=" + Sim.Errors.Count);
+		SetReplaceVar(h, false);   // the old rule: a .var version is used as it is
 		var other = Person(h, "Third", false);
 		var asmFb = Asm(h, "ZeroT.OrgasmSuite.FluidBridge");
 		var fbType = TypeOf(asmFb, "FluidBridge");
@@ -616,6 +623,16 @@ public static class SuiteScenario
 		fm.CreatePlugin().pluginURLJSON.val = "ZeroT.FluidBridge.27:/Custom/Scripts/ZeroT/FluidBridge/FluidBridge.cslist";
 		St(h, 10f);
 		h.Check(!Has(fourth, "OrgasmSuite/FluidBridge/ZeroT.OrgasmSuite.FluidBridge.dll") && fm.plugins.Count(p => p.pluginURLJSON.val.EndsWith("FluidBridge.cslist")) == 1, "a .var's FluidBridge slot that is still compiling is not duplicated either");
+
+		// ---- 10a. Suite.ReplaceVarVersions: the .var version is taken off and the suite's own goes on
+		SetReplaceVar(h, true);
+		var fifth = Person(h, "Fifth", false);
+		var fifthMgr = (MVRPluginManager)fifth.GetStorableByID("PluginManager");
+		fifthMgr.CreatePlugin().pluginURLJSON.val = "ZeroT.FluidBridge.27:/Custom/Scripts/ZeroT/FluidBridge/FluidBridge.cslist";
+		St(h, 40f);
+		h.Check(!SlotUrls(fifth).Any(u => u.Contains("ZeroT.FluidBridge.27:")), "Suite.ReplaceVarVersions: the .var FluidBridge slot is taken off");
+		h.Check(Has(fifth, "OrgasmSuite/FluidBridge/ZeroT.OrgasmSuite.FluidBridge.dll"), "...and the suite's own FluidBridge is on that Person");
+		SetReplaceVar(h, false);
 
 		// ---- 10b. VaM is still restoring a scene: slots keep changing, nothing may be attached until it is quiet (attaching mid-restore crashed VaM)
 		var late = Person(h, "Late", false);
