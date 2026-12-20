@@ -22,7 +22,7 @@ namespace ZeroT.OrgasmSuite
 	{
 		public const string PluginGuid = "com.zerot.orgasmsuite";
 		// Orgasm Suite family version (see OrgasmSuite/VERSIONS.md); the scripts below are the source packages this build was made from
-		public const string PluginVersion = "1.3.0";
+		public const string PluginVersion = "1.4.0";
 		public const string ScriptVersions = "BodyLanguage Lite 38, BodyLanguage 73, SexyFluids 20, FluidBridge 28 (patched .27), AutoTremble 2, ZajeShuffle 6, StimulationHUD 2";
 		public const string Root = "Custom/Scripts/ZeroT/OrgasmSuite/";
 		private const int SoftFlag = 0x40000000;

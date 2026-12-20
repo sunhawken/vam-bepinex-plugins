@@ -731,6 +731,38 @@ def patch_autotremble(t):
     return t
 
 
+def patch_perf_hud(t, word):
+    """ArousalHUD / StimulationHUD: the label text was rebuilt (3 string allocations + a rich-text string) every frame. Build it only
+    when the shown percent changes; the self-stimulation button is touched only when its state changes."""
+    t = t.replace('\r\n', '\n')
+    old = ('        if (valueText != null)\n'
+           '            valueText.text = AtomLabel() + "' + word + ' " + Mathf.RoundToInt(val * 100f) + "%";\n')
+    new = ('        int _pct = Mathf.RoundToInt(val * 100f);\n'
+           '        if (valueText != null && (_pct != _zPct || _zPctText == null))\n'
+           '        { _zPct = _pct; _zPctText = AtomLabel() + "' + word + ' " + _pct + "%"; valueText.text = _zPctText; }\n')
+    t = patch(t, old, new, what=word + ' text')
+    t = patch(t, '    void Update()\n    {\n        PersistTick();\n',
+              '    int _zPct = -1; string _zPctText; int _zSelfState = -1;\n    void Update()\n    {\n        PersistTick();\n', what=word + ' fields')
+    if 'RefreshSelfButton();\n    }\n\n    void OnDestroy' in t:
+        t = patch(t, '        RefreshSelfButton();\n    }\n\n    void OnDestroy',
+                  '        int _ss = blSelfStimulation == null ? 0 : (blSelfStimulation.val ? 2 : 1);\n'
+                  '        if (_ss != _zSelfState) { _zSelfState = _ss; RefreshSelfButton(); }\n    }\n\n    void OnDestroy', what=word + ' self button')
+    return t
+
+
+def patch_perf_fluidbridge(t):
+    """FluidBridge.Update: the orgasm-edge reads (4 reflection reads of BodyLanguage statics) ran every frame; 20 Hz is plenty for an edge
+    that triggers a fluid burst."""
+    a = '        bool nowOrgasm = IsBodyLanguageOrgasm();\n'
+    b = '        if (multi >= 0f) lastMultiOrgasmCount = multi;\n'
+    i = t.index(a); j = t.index(b, i) + len(b)
+    assert t.count(a) == 1 and j > i
+    block = t[i:j]
+    t = t[:i] + '        float _zNow = Time.realtimeSinceStartup;\n        if (_zNow >= _zEdgeNext)\n        {\n            _zEdgeNext = _zNow + 0.05f;\n' + ''.join('    ' + l + '\n' for l in block.rstrip('\n').split('\n')) + '        }\n' + t[j:]
+    t = patch(t, '    void Update()\n    {\n        if (!bridgeEnabledJSON.val) return;\n', '    float _zEdgeNext;\n    void Update()\n    {\n        if (!bridgeEnabledJSON.val) return;\n', what='fb fields')
+    return t
+
+
 def varint(n):
     enc = bytearray()
     while True:
@@ -767,13 +799,13 @@ def build():
             put(n, z.read(n), soft=True)
     # BodyLanguage Lite and ArousalHUD: two scripts, two assemblies (VaM runs every MVRScript class it finds in one)
     add_dll('BodyLanguage_Lite', 'ZeroT.OrgasmSuite.BodyLanguageLite', collect_sources('bllite', 'Custom/Scripts/CheesyFX/BodyLanguage_Lite/', 'BodyLanguage_Lite.cslist', {'BodyLanguage_Lite.cs': patch_lite_collision}))
-    add_dll('BodyLanguage_Lite', 'ZeroT.OrgasmSuite.ArousalHUD', collect_sources('bllite', 'Custom/Scripts/CheesyFX/BodyLanguage_Lite/', 'ArousalHUD.cslist'))
+    add_dll('BodyLanguage_Lite', 'ZeroT.OrgasmSuite.ArousalHUD', collect_sources('bllite', 'Custom/Scripts/CheesyFX/BodyLanguage_Lite/', 'ArousalHUD.cslist', {'ArousalHUD.cs': lambda s: patch_perf_hud(s, 'Arousal')}))
     # BodyLanguage (full)
     bl_sources = collect_sources('bl', 'Custom/Scripts/CheesyFX/BodyLanguage/', 'BodyLanguage.cslist', {'src/FillMeUp/Orifice.cs': patch_bl_orifice, 'src/shared/TouchCollisionTrigger.cs': patch_bl_trigger, 'src/FillMeUp/OrificeTriggerHandler.cs': patch_bl_orificetrigger, 'src/FillMeUp/FillMeUp.cs': lambda s: patch_bl_resources(patch_bl_fillmeup(s)), 'src/ReadMyLips/ReadMyLips.cs': lambda s: patch_bl_moans(patch_bl_orgasm(s)), 'src/ReadMyLips/StimReceiver.cs': patch_bl_stimreceiver, 'src/PoseMe/Gaze.cs': patch_bl_gaze, 'src/ReadMyLips/Ahegao.cs': patch_bl_ahegao, 'src/PoseMe/PoseMe.cs': patch_bl_poseme})
     bl_sources['OrgasmSuiteFilter.cs'] = FILTER_CS
     add_dll('BodyLanguage', 'ZeroT.OrgasmSuite.BodyLanguage', bl_sources)
     # FluidBridge (patched)
-    add_dll('FluidBridge', 'ZeroT.OrgasmSuite.FluidBridge', collect_sources('fluidbridge', 'Custom/Scripts/ZeroT/FluidBridge/', 'FluidBridge.cslist', {'FluidBridge.cs': patch_fluidbridge}))
+    add_dll('FluidBridge', 'ZeroT.OrgasmSuite.FluidBridge', collect_sources('fluidbridge', 'Custom/Scripts/ZeroT/FluidBridge/', 'FluidBridge.cslist', {'FluidBridge.cs': lambda s: patch_perf_fluidbridge(patch_fluidbridge(s))}))
     # AutoTremble (patched), plus the user's default preset when it is missing
     z = zopen('autotremble')
     add_dll('AutoTremble', 'ZeroT.OrgasmSuite.AutoTremble',
@@ -783,7 +815,7 @@ def build():
         put('Saves/PluginPresets/AutoTremble/AutoTremblePreset.json', open(preset, 'rb').read(), soft=True)
     # ZajeShuffle, StimulationHUD
     add_dll('ZajeShuffle', 'ZeroT.OrgasmSuite.ZajeShuffle', collect_sources('zaje', 'Custom/Scripts/ZeroT/ZajeShuffle/', 'ZajeShuffle.cslist'))
-    add_dll('StimulationHUD', 'ZeroT.OrgasmSuite.StimulationHUD', collect_sources('stimhud', 'Custom/Scripts/ZeroT/StimulationHUD/', 'StimulationHUD.cslist'))
+    add_dll('StimulationHUD', 'ZeroT.OrgasmSuite.StimulationHUD', collect_sources('stimhud', 'Custom/Scripts/ZeroT/StimulationHUD/', 'StimulationHUD.cslist', {'StimulationHUD.cs': lambda s: patch_perf_hud(s, 'Stimulation')}))
 
     # stage on disk (for the compile check / sim) and pack
     for p, d in files.items():
