@@ -763,6 +763,25 @@ def patch_perf_fluidbridge(t):
     return t
 
 
+def patch_perf_ssf_settings(t):
+    """SexyFluids renders its fluid at full resolution with 3 blur passes. Half resolution (a quarter of the pixels) and 2 passes is the
+    big GPU saving; a scene or preset that saved its own values still keeps them."""
+    t = patch(t, '        filterPassCount = 3;', '        filterPassCount = 2;   // [zerot] perf: was 3', what='ssf passes')
+    t = patch(t, '        resolutionDivider = 1;', '        resolutionDivider = 2;   // [zerot] perf: was 1 (full resolution)', what='ssf divider')
+    t = patch(t, 'new JSONStorableFloat("Filter Pass Count", 3.0f,', 'new JSONStorableFloat("Filter Pass Count", 2.0f,', what='ssf pass storable')
+    t = patch(t, 'new JSONStorableFloat("Main Resolution Divider", 1.0f,', 'new JSONStorableFloat("Main Resolution Divider", 2.0f,', what='ssf divider storable')
+    return t
+
+
+def patch_perf_ssf_setup(t):
+    for a, b in (('jc.SaveInt("filterPassCount", (int)ssfSettings.filterPassCount.val, 3)', 'jc.SaveInt("filterPassCount", (int)ssfSettings.filterPassCount.val, 2)'),
+                 ('jc.SaveInt("resolutionDivider", (int)ssfSettings.resolutionDivider.val, 1)', 'jc.SaveInt("resolutionDivider", (int)ssfSettings.resolutionDivider.val, 2)'),
+                 ('jc.LoadInt("filterPassCount", 3)', 'jc.LoadInt("filterPassCount", 2)'),
+                 ('jc.LoadInt("resolutionDivider", 1)', 'jc.LoadInt("resolutionDivider", 2)')):
+        t = patch(t, a, b, what=a)
+    return t
+
+
 def varint(n):
     enc = bytearray()
     while True:
@@ -792,7 +811,7 @@ def build():
     # SexyFluids (+ its shader bundle next to the DLL, + shipped presets: those only when missing)
     z = zopen('sexyfluids')
     add_dll('SexyFluids', 'ZeroT.OrgasmSuite.SexyFluids',
-            collect_sources('sexyfluids', 'Custom/Scripts/Foost/SexyFluids/', 'SexyFluids.cslist', {'src/utils/DataResourceProvider.cs': patch_sexyfluids_bundle}))
+            collect_sources('sexyfluids', 'Custom/Scripts/Foost/SexyFluids/', 'SexyFluids.cslist', {'src/utils/DataResourceProvider.cs': patch_sexyfluids_bundle, 'src/fluid/FluidSettings.cs': patch_perf_ssf_settings, 'src/fluid/FluidSetup.cs': patch_perf_ssf_setup}))
     put(ROOT + 'SexyFluids/data/Foost.SexyFluids.fluid_shaders.assetbundle', z.read('Custom/Scripts/Foost/SexyFluids/data/Foost.SexyFluids.fluid_shaders.assetbundle'))
     for n in z.namelist():
         if n.startswith('Saves/PluginData/Foost/SexyFluids/') and not n.endswith('/'):
