@@ -73,6 +73,7 @@ P = {
     'browserassist': ('BrowserAssistStandalone/ZeroT.BrowserAssistStandalone.csproj', 'ZeroT.BrowserAssistStandalone.dll', None),
     'ripplehelper': ('RippleHelper/ZeroT.RippleHelper.csproj', 'ZeroT.RippleHelper.dll', None),
     'closeteffects': ('ClosetEffects/ZeroT.ClosetEffects.csproj', 'ZeroT.ClosetEffects.dll', None),
+    'standbylistcleaner': ('StandbyListCleaner/ZeroT.StandbyListCleaner.csproj', 'ZeroT.StandbyListCleaner.dll', None),
     'bodynetheadless': ('BodyNetHeadless/ZeroT.BodyNetHeadless.csproj', 'ZeroT.BodyNetHeadless.dll', None),
 }
 # plugins whose logic scenario exists in VamSim/Scenarios.cs (others get the generic smoke run only if they are headless)
