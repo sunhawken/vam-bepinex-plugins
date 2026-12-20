@@ -650,6 +650,27 @@ public static class HelperScenarios
 		h.Check(zaje.buttonList[7].Invoked >= 1 && zaje.buttonList.Where((b, i) => i != 7).All(b => b.Invoked == 0), "a button whose action is still running is never picked");
 		zaje.buttonList[7].Busy = true; h.Step(0.2f); host.CallAction("Shuffle");
 		h.Check(host.GetStringJSONParam("Status").val == "No eligible buttons", "every button busy -> 'No eligible buttons'");
+
+		// ---- second grid (Zaje2): picked from together with the first
+		foreach (var b in zaje.buttonList) b.Busy = false;
+		var zaje2 = new FakeUiaGrid("Zaje2", 6);
+		UIAStorables.buttonGridsList = new System.Collections.Generic.List<FakeUiaGrid> { other, zaje, zaje2 };
+		h.Set("Shuffle", "CooldownSeconds", "0.1"); h.Set("Shuffle", "SkipButtons2", "2,3");
+		foreach (var b in zaje.buttonList) b.Invoked = 0;
+		foreach (var b in zaje2.buttonList) b.Invoked = 0;
+		for (int i = 0; i < 600; i++) { h.Step(0.12f); host.CallAction("Shuffle"); }
+		int z1 = zaje.buttonList.Sum(b => b.Invoked), z2 = zaje2.buttonList.Sum(b => b.Invoked);
+		h.Check(z1 > 0 && z2 > 0 && z1 + z2 == 600, "with Zaje2 present the shuffle picks from both grids (" + z1 + " / " + z2 + ")");
+		h.Check(zaje2.buttonList[1].Invoked == 0 && zaje2.buttonList[2].Invoked == 0 && zaje2.buttonList.Where((b, i) => i != 1 && i != 2).All(b => b.Invoked > 0), "Skip Buttons 2 is honoured, every other Zaje2 button gets picked");
+		h.Check(zaje.buttonList[23].Invoked == 0 && zaje.buttonList[24].Invoked == 0, "Skip Buttons still applies to the first grid");
+		h.Check(host.GetStringJSONParam("Grid Label 2").val == "Zaje2" && host.GetStringJSONParam("Skip Buttons 2").val == "2,3", "Grid Label 2 / Skip Buttons 2 are on the storable");
+		h.Step(0.2f); host.CallAction("Shuffle");
+		h.Set("Shuffle", "GridLabel2", "");
+		foreach (var b in zaje2.buttonList) b.Invoked = 0;
+		for (int i = 0; i < 80; i++) { h.Step(0.12f); host.CallAction("Shuffle"); }
+		h.Check(zaje2.buttonList.Sum(b => b.Invoked) == 0, "an empty Grid Label 2 switches the second grid off");
+		h.Set("Shuffle", "GridLabel2", "Zaje2"); h.Set("Shuffle", "SkipButtons2", "");
+		UIAStorables.buttonGridsList = new System.Collections.Generic.List<FakeUiaGrid> { other, zaje };
 		foreach (var b in zaje.buttonList) b.Busy = false;
 
 		// ---- messages for a missing grid / UIAssist
@@ -778,6 +799,25 @@ public static class HelperScenarios
 		var status = ((JSONStorableString)ot.GetField("statusJSON", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(orig)).val;
 		h.Check(zaje.buttonList.Sum(b => b.Invoked) == 1, "the .var shuffles: one button activated");
 		h.Check(status.StartsWith("Now: #"), "the .var's own status says '" + status + "' - it never shows UIAssist's button reference (it looks for a field, UIAssist has a property)");
+
+		// ---- the .var (v7) also picks from a second grid, Zaje2
+		var zaje2 = new FakeUiaGrid("Zaje2", 6);
+		UIAStorables.buttonGridsList = new System.Collections.Generic.List<FakeUiaGrid> { zaje, zaje2 };
+		var cd = (JSONStorableFloat)ot.GetField("cooldownJSON", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(orig); cd.val = 0.1f;
+		((JSONStorableString)ot.GetField("skipButtons2JSON", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(orig)).val = "2,3";
+		var doShuffle = ot.GetMethod("DoShuffle", BindingFlags.NonPublic | BindingFlags.Instance);
+		foreach (var b in zaje.buttonList) b.Invoked = 0;
+		for (int i = 0; i < 600; i++) { h.Step(0.12f); doShuffle.Invoke(orig, null); }
+		int v1 = zaje.buttonList.Sum(b => b.Invoked), v2 = zaje2.buttonList.Sum(b => b.Invoked);
+		h.Check(v1 > 0 && v2 > 0 && v1 + v2 == 600, "the .var picks from both Zaje and Zaje2 (" + v1 + " / " + v2 + ")");
+		h.Check(zaje2.buttonList[1].Invoked == 0 && zaje2.buttonList[2].Invoked == 0 && zaje2.buttonList.Where((b, i) => i != 1 && i != 2).All(b => b.Invoked > 0), "the .var honours Skip Buttons 2");
+		h.Check(zaje.buttonList[23].Invoked == 0 && zaje.buttonList[24].Invoked == 0, "...and the default skip list 24,25 on the first grid");
+		((JSONStorableString)ot.GetField("gridLabel2JSON", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(orig)).val = "";
+		foreach (var b in zaje2.buttonList) b.Invoked = 0;
+		for (int i = 0; i < 60; i++) { h.Step(0.12f); doShuffle.Invoke(orig, null); }
+		h.Check(zaje2.buttonList.Sum(b => b.Invoked) == 0, "the .var: an empty Grid Label 2 switches the second grid off");
+		UIAStorables.buttonGridsList = new System.Collections.Generic.List<FakeUiaGrid> { zaje };
+		foreach (var b in zaje.buttonList) b.Invoked = 0;
 
 		h.Start();
 		h.Step(2.5f);

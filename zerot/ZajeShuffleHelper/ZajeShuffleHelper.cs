@@ -19,6 +19,7 @@ namespace ZeroT.ZajeShuffleHelper
 	//                           (triggers, keybindings and other plugins can call it exactly as they called the plugin's)
 	//   SHUFFLE button ........ the same action (nothing to click: bind it, or use the hotkey / timer)
 	//   Grid Label ............ setting GridLabel (+ storable "Grid Label")
+	//   Grid Label 2 / Skip Buttons 2 ... a second grid (default "Zaje2") the shuffle picks from together with the first; empty = off
 	//   Skip Buttons .......... setting SkipButtons, comma separated, 1-based (+ storable "Skip Buttons")
 	//   Hotkey ................ setting Hotkey (a Unity KeyCode name or None); actions "SetHotkey" (press any key, like the
 	//                           "Press to Set Hotkey..." button) and "ClearHotkey"
@@ -37,7 +38,7 @@ namespace ZeroT.ZajeShuffleHelper
 	//   - UIAssist's grid list is looked up once, not by walking every type of every assembly on each shuffle
 	//   - the hotkey is ignored while you are typing in a text field
 	// If the .var itself is loaded in the session, this helper steps aside (two of them would shuffle twice).
-	[BepInPlugin("com.zerot.zajeshuffle.helper", "ZajeShuffle Helper", "1.0.0")]
+	[BepInPlugin("com.zerot.zajeshuffle.helper", "ZajeShuffle Helper", "1.1.0")]
 	public sealed class ZajeShuffleHelperPlugin : BaseUnityPlugin
 	{
 		private const string SettingsDir = "Saves/PluginData/ZeroT/ZajeShuffle";
@@ -45,7 +46,7 @@ namespace ZeroT.ZajeShuffleHelper
 		internal const string StoreId = "ZeroT.ZajeShuffle";
 
 		private ConfigEntry<bool> cfgEnabled;
-		private ConfigEntry<string> cfgGrid, cfgSkip, cfgHotkey;
+		private ConfigEntry<string> cfgGrid, cfgSkip, cfgGrid2, cfgSkip2, cfgHotkey;
 		private ConfigEntry<float> cfgCooldown, cfgInterval;
 		private ConfigEntry<bool> cfgAuto, cfgAutoNow, cfgAvoidRepeat, cfgIgnoreTyping, cfgImported;
 		private ConfigEntry<int> cfgHistory;
@@ -53,7 +54,7 @@ namespace ZeroT.ZajeShuffleHelper
 		// storables on CoreControl
 		private Atom hostAtom;
 		private JSONStorable host;
-		private JSONStorableString stGrid, stSkip, stHotkey, stStatus, stHistory;
+		private JSONStorableString stGrid, stSkip, stGrid2, stSkip2, stHotkey, stStatus, stHistory;
 		private JSONStorableFloat stCooldown, stInterval;
 		private JSONStorableBool stAuto;
 		private bool syncing;
@@ -64,8 +65,10 @@ namespace ZeroT.ZajeShuffleHelper
 		private float nextAutoShuffle;
 		private KeyCode currentHotkey = KeyCode.None;
 		private readonly HashSet<int> skipSet = new HashSet<int>();
+		private readonly HashSet<int> skipSet2 = new HashSet<int>();
 		private readonly List<string> shuffleHistory = new List<string>();
 		private int lastPick = -1;
+		private int lastGrid = -1;
 		private bool waitingForHotkey;
 		private bool yielded;
 		private bool wasAuto;
@@ -81,6 +84,8 @@ namespace ZeroT.ZajeShuffleHelper
 			cfgEnabled = Config.Bind<bool>("General", "Enabled", true, "Turn the whole helper off.");
 			cfgGrid = Config.Bind<string>("Shuffle", "GridLabel", "Zaje", "Name of the UIAssist grid to shuffle (its Grid Label).");
 			cfgSkip = Config.Bind<string>("Shuffle", "SkipButtons", "24,25", "Button numbers to skip, comma separated, counting from 1.");
+			cfgGrid2 = Config.Bind<string>("Shuffle", "GridLabel2", "Zaje2", "Name of a second UIAssist grid the shuffle also picks from (its Grid Label). Empty = off.");
+			cfgSkip2 = Config.Bind<string>("Shuffle", "SkipButtons2", "", "Button numbers to skip in the second grid, comma separated, counting from 1.");
 			cfgCooldown = Config.Bind<float>("Shuffle", "CooldownSeconds", 1f, "Minimum seconds between shuffles (0.1 - 10).");
 			cfgAvoidRepeat = Config.Bind<bool>("Shuffle", "AvoidRepeat", true, "Do not pick the same button twice in a row when another one is eligible.");
 			cfgHotkey = Config.Bind<string>("Hotkey", "Key", "None", "Keyboard key that shuffles: a Unity KeyCode name such as F5 or Keypad0, or None.");
@@ -104,7 +109,7 @@ namespace ZeroT.ZajeShuffleHelper
 		private void OnSettingChanged(object sender, SettingChangedEventArgs e)
 		{
 			ConfigEntryBase c = e.ChangedSetting;
-			if (c == cfgSkip)
+			if (c == cfgSkip || c == cfgSkip2)
 			{
 				ParseSkip();
 			}
@@ -119,8 +124,13 @@ namespace ZeroT.ZajeShuffleHelper
 
 		private void ParseSkip()
 		{
-			skipSet.Clear();
-			string raw = cfgSkip.Value;
+			ParseSkipInto(skipSet, cfgSkip.Value);
+			ParseSkipInto(skipSet2, cfgSkip2.Value);
+		}
+
+		private static void ParseSkipInto(HashSet<int> set, string raw)
+		{
+			set.Clear();
 			if (string.IsNullOrEmpty(raw))
 			{
 				return;
@@ -130,7 +140,7 @@ namespace ZeroT.ZajeShuffleHelper
 				int v;
 				if (int.TryParse(part.Trim(), out v))
 				{
-					skipSet.Add(v - 1);   // 1-based in the setting
+					set.Add(v - 1);   // 1-based in the setting
 				}
 			}
 		}
@@ -215,13 +225,15 @@ namespace ZeroT.ZajeShuffleHelper
 
 			stGrid = new JSONStorableString("Grid Label", cfgGrid.Value, delegate (string v) { if (!syncing) { cfgGrid.Value = v; } });
 			stSkip = new JSONStorableString("Skip Buttons", cfgSkip.Value, delegate (string v) { if (!syncing) { cfgSkip.Value = v; } });
+			stGrid2 = new JSONStorableString("Grid Label 2", cfgGrid2.Value, delegate (string v) { if (!syncing) { cfgGrid2.Value = v; } });
+			stSkip2 = new JSONStorableString("Skip Buttons 2", cfgSkip2.Value, delegate (string v) { if (!syncing) { cfgSkip2.Value = v; } });
 			stHotkey = new JSONStorableString("Hotkey", cfgHotkey.Value, delegate (string v) { if (!syncing) { cfgHotkey.Value = v; } });
 			stCooldown = new JSONStorableFloat("Cooldown (sec)", cfgCooldown.Value, delegate (float v) { if (!syncing) { cfgCooldown.Value = Mathf.Clamp(v, 0.1f, 10f); } }, 0.1f, 10f);
 			stAuto = new JSONStorableBool("Auto Shuffle", cfgAuto.Value, delegate (bool v) { if (!syncing) { cfgAuto.Value = v; } });
 			stInterval = new JSONStorableFloat("Auto Interval (sec)", cfgInterval.Value, delegate (float v) { if (!syncing) { cfgInterval.Value = Mathf.Clamp(v, 5f, 300f); } }, 5f, 300f);
 			stStatus = new JSONStorableString("Status", status);
 			stHistory = new JSONStorableString("History", history);
-			host.RegisterString(stGrid); host.RegisterString(stSkip); host.RegisterString(stHotkey);
+			host.RegisterString(stGrid); host.RegisterString(stSkip); host.RegisterString(stGrid2); host.RegisterString(stSkip2); host.RegisterString(stHotkey);
 			host.RegisterFloat(stCooldown); host.RegisterBool(stAuto); host.RegisterFloat(stInterval);
 			host.RegisterString(stStatus); host.RegisterString(stHistory);
 			if (!atom.RegisterAdditionalStorable(host))
@@ -244,7 +256,7 @@ namespace ZeroT.ZajeShuffleHelper
 			syncing = true;
 			try
 			{
-				stGrid.val = cfgGrid.Value; stSkip.val = cfgSkip.Value; stHotkey.val = cfgHotkey.Value;
+				stGrid.val = cfgGrid.Value; stSkip.val = cfgSkip.Value; stGrid2.val = cfgGrid2.Value; stSkip2.val = cfgSkip2.Value; stHotkey.val = cfgHotkey.Value;
 				stCooldown.val = cfgCooldown.Value; stAuto.val = cfgAuto.Value; stInterval.val = cfgInterval.Value;
 			}
 			finally
@@ -272,6 +284,8 @@ namespace ZeroT.ZajeShuffleHelper
 				JSONClass jc = jn.AsObject;
 				if (jc.HasKey("gridLabel")) { cfgGrid.Value = jc["gridLabel"]; }
 				if (jc.HasKey("skipButtons")) { cfgSkip.Value = jc["skipButtons"]; }
+				if (jc.HasKey("gridLabel2")) { cfgGrid2.Value = jc["gridLabel2"]; }
+				if (jc.HasKey("skipButtons2")) { cfgSkip2.Value = jc["skipButtons2"]; }
 				if (jc.HasKey("hotkey")) { cfgHotkey.Value = jc["hotkey"]; }
 				float f;
 				if (jc.HasKey("cooldown") && float.TryParse(jc["cooldown"], out f)) { cfgCooldown.Value = Mathf.Clamp(f, 0.1f, 10f); }
@@ -297,6 +311,8 @@ namespace ZeroT.ZajeShuffleHelper
 				JSONClass jc = new JSONClass();
 				jc["gridLabel"] = cfgGrid.Value;
 				jc["skipButtons"] = cfgSkip.Value;
+				jc["gridLabel2"] = cfgGrid2.Value;
+				jc["skipButtons2"] = cfgSkip2.Value;
 				jc["hotkey"] = cfgHotkey.Value;
 				jc["cooldown"] = cfgCooldown.Value.ToString("R");
 				jc["autoShuffle"] = cfgAuto.Value.ToString();
@@ -573,46 +589,76 @@ namespace ZeroT.ZajeShuffleHelper
 					SetStatus("UIAssist not loaded yet");
 					return;
 				}
-				int gridIdx = FindGridIndex(grids, cfgGrid.Value);
-				if (gridIdx < 0)
+				// every pickable button of grid 1 and (if set) grid 2
+				List<object> candLists = new List<object>();
+				List<int> candGrid = new List<int>();
+				List<int> candIdx = new List<int>();
+				string missing = "";
+				bool anyGrid = false;
+				for (int g = 0; g < 2; g++)
 				{
-					SetStatus("Grid '" + cfgGrid.Value + "' not found");
+					string lbl = g == 0 ? cfgGrid.Value : cfgGrid2.Value;
+					if (string.IsNullOrEmpty(lbl) || lbl.Trim().Length == 0)
+					{
+						if (g == 0) { missing = "Grid '' not found"; }
+						continue;
+					}
+					int gi = FindGridIndex(grids, lbl);
+					if (gi < 0)
+					{
+						if (g == 0 || missing.Length == 0) { missing = "Grid '" + lbl + "' not found"; }
+						continue;
+					}
+					anyGrid = true;
+					object grid = Prop(grids, "Item", gi);
+					FieldInfo blField = grid.GetType().GetField("buttonList", BindingFlags.Public | BindingFlags.Instance);
+					if (blField == null)
+					{
+						SetStatus("buttonList not found");
+						return;
+					}
+					object bl = blField.GetValue(grid);
+					int n = (int)Prop(bl, "Count");
+					HashSet<int> sk = g == 0 ? skipSet : skipSet2;
+					for (int i = 0; i < n; i++)
+					{
+						if (sk.Contains(i))
+						{
+							continue;
+						}
+						if (Busy(Prop(bl, "Item", i)))
+						{
+							continue;
+						}
+						candLists.Add(bl); candGrid.Add(g); candIdx.Add(i);
+					}
+				}
+				if (candIdx.Count == 0)
+				{
+					SetStatus(!anyGrid && missing.Length > 0 ? missing : "No eligible buttons");
 					return;
 				}
-				object grid = Prop(grids, "Item", gridIdx);
-				FieldInfo blField = grid.GetType().GetField("buttonList", BindingFlags.Public | BindingFlags.Instance);
-				if (blField == null)
-				{
-					SetStatus("buttonList not found");
-					return;
-				}
-				object buttonList = blField.GetValue(grid);
-				int buttonCount = (int)Prop(buttonList, "Count");
-
 				List<int> eligible = new List<int>();
-				for (int i = 0; i < buttonCount; i++)
+				for (int c = 0; c < candIdx.Count; c++)
 				{
-					if (skipSet.Contains(i))
-					{
-						continue;
-					}
-					if (Busy(Prop(buttonList, "Item", i)))
-					{
-						continue;
-					}
-					eligible.Add(i);
+					eligible.Add(c);
 				}
 				if (cfgAvoidRepeat.Value && eligible.Count > 1)
 				{
-					eligible.Remove(lastPick);
+					for (int c = eligible.Count - 1; c >= 0; c--)
+					{
+						if (candIdx[eligible[c]] == lastPick && candGrid[eligible[c]] == lastGrid)
+						{
+							eligible.RemoveAt(c);
+						}
+					}
 				}
-				if (eligible.Count == 0)
-				{
-					SetStatus("No eligible buttons");
-					return;
-				}
-				int pick = eligible[rng.Next(eligible.Count)];
+				int chosen = eligible[rng.Next(eligible.Count)];
+				int pick = candIdx[chosen];
+				int pickGrid = candGrid[chosen];
+				object buttonList = candLists[chosen];
 				lastPick = pick;
+				lastGrid = pickGrid;
 
 				object button = Prop(buttonList, "Item", pick);
 				MethodInfo actionInit = button.GetType().GetMethod("ActionInit", BindingFlags.Public | BindingFlags.Instance);
@@ -624,6 +670,10 @@ namespace ZeroT.ZajeShuffleHelper
 				actionInit.Invoke(button, new object[] { 0, false });
 
 				string label = LabelOf(button, pick);
+				if (pickGrid == 1)
+				{
+					label = cfgGrid2.Value + " " + label;
+				}
 				string entry = DateTime.Now.ToString("HH:mm:ss") + " - " + label;
 				shuffleHistory.Insert(0, entry);
 				int max = Mathf.Clamp(cfgHistory.Value, 1, 200);

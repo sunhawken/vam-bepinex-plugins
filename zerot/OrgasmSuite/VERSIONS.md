@@ -22,10 +22,11 @@ Family release **osuite-1.8.0** (git tag `osuite-1.8.0`; earlier: `osuite-1.7.0`
 | SexyFluids | `Foost.SexyFluids.20` | shader bundle gets a fixed file name |
 | FluidBridge | `ZeroT.FluidBridge.27` -> **v28** (patched) | orgasm hooks, per-Person files, gender check, random look |
 | AutoTremble | `DBP.AutoTremble.2` | "Target Self" + default preset |
-| ZajeShuffle | `ZeroT.ZajeShuffle.6` | one instance on CoreControl |
+| ZajeShuffle | `ZeroT.ZajeShuffle.7` | one instance on CoreControl |
 
 ## Orgasm Suite changelog
 
+- **1.8.1** (2026-12-20): the embedded ZajeShuffle is now `ZeroT.ZajeShuffle.7`: it also picks from a second UIAssist grid, `Zaje2` (settings Grid Label 2 / Skip Buttons 2; empty = off).
 - **1.8.0** (2026-12-20): `Suite.ReplaceVarVersions` (on by default) - when a Person already carries the .var version of BodyLanguage, BodyLanguage Lite, SexyFluids, FluidBridge, AutoTremble, ZajeShuffle or a HUD, the .var plugin slot is taken off, the suite's own (faster, patched, hooked-in) version goes on, and the .var instance's settings are carried over once the new one has initialised. The two never run side by side. Set it to false in `BepInEx/config/com.zerot.orgasmsuite.cfg` to keep the old "use the .var one as it is" behaviour.
 
 - **1.7.0** (2026-12-20): Orgasm wardrobe fixes + FPS - clothing items are switched on / off one at a time (0.35 s apart) instead of in a burst (each switch rebuilds meshes + cloth sim = hitch); the wet-clothes restore no longer strips the wardrobe's own items and no longer re-sets ~570 unchanged clothing items; a new orgasm while the items are fading eases them back to opaque instead of snapping; the per-item renderer search (10x a second) is cached.

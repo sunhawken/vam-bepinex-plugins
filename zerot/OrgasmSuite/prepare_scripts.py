@@ -22,7 +22,7 @@ PKG = {
     'bl': 'CheesyFX.BodyLanguage.73.var',
     'fluidbridge': 'ZeroT.FluidBridge.27.var',
     'autotremble': 'DBP.AutoTremble.2.var',
-    'zaje': 'ZeroT.ZajeShuffle.6.var',
+    'zaje': 'ZeroT.ZajeShuffle.7.var',
     'stimhud': 'ZeroT.StimulationHUD.2.var',
 }
 
