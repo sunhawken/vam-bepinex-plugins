@@ -22,7 +22,7 @@ namespace ZeroT.OrgasmSuite
 	{
 		public const string PluginGuid = "com.zerot.orgasmsuite";
 		// Orgasm Suite family version (see OrgasmSuite/VERSIONS.md); the scripts below are the source packages this build was made from
-		public const string PluginVersion = "1.5.0";
+		public const string PluginVersion = "1.6.0";
 		public const string ScriptVersions = "BodyLanguage Lite 38, BodyLanguage 73, SexyFluids 20, FluidBridge 28 (patched .27), AutoTremble 2, ZajeShuffle 6, StimulationHUD 2";
 		public const string Root = "Custom/Scripts/ZeroT/OrgasmSuite/";
 		private const int SoftFlag = 0x40000000;
@@ -107,6 +107,7 @@ namespace ZeroT.OrgasmSuite
 		private void Awake()
 		{
 			Logger.LogInfo("Orgasm Suite " + PluginVersion + " (scripts: " + ScriptVersions + ")");
+			_perfLog = Config.Bind("Suite", "PerfLog", false, "Log the average milliseconds per frame the suite itself spends (Update / OnGUI) every 10 seconds. For finding what costs FPS.");
 			_active = Config.Bind("Suite", "Active", true, "Master switch (the HUD Dock's ON / OFF button): off removes every suite script from the Persons and from CoreControl and attaches nothing; each Person's choices are kept and come back when it is switched on again.");
 			_active.SettingChanged += delegate { PersonCfg.GlobalOn = _active.Value; _nextScan = 0f; _pushed.Clear(); _collisionPushed.Clear(); };
 			PersonCfg.GlobalOn = _active.Value;
@@ -445,7 +446,28 @@ namespace ZeroT.OrgasmSuite
 		// the same type loaded from somebody else's slot (a .var the scene brought along): the suite leaves that one alone
 
 		// ------------------------------------------------------------------ the reconcile loop
+		// ---- cost meter (Suite.PerfLog): average milliseconds per frame the suite's own Update and OnGUI take, logged every 10 s
+		private ConfigEntry<bool> _perfLog;
+		private readonly System.Diagnostics.Stopwatch _swU = new System.Diagnostics.Stopwatch(), _swG = new System.Diagnostics.Stopwatch();
+		private int _perfFrames, _perfGui; private float _perfAt;
+		private void PerfTick()
+		{
+			float now = Time.realtimeSinceStartup;
+			if (_perfAt <= 0f) { _perfAt = now + 10f; return; }
+			if (now < _perfAt) return;
+			_perfAt = now + 10f;
+			double u = _perfFrames > 0 ? _swU.Elapsed.TotalMilliseconds / _perfFrames : 0, g = _perfGui > 0 ? _swG.Elapsed.TotalMilliseconds / _perfGui : 0;
+			Logger.LogInfo("Orgasm Suite cost: Update " + u.ToString("0.000") + " ms/frame, OnGUI " + g.ToString("0.000") + " ms/repaint (" + _perfFrames + " frames, " + _people.Count + " people)");
+			_swU.Reset(); _swG.Reset(); _perfFrames = 0; _perfGui = 0;
+		}
+
 		private void Update()
+		{
+			if (_perfLog != null && _perfLog.Value) { _swU.Start(); try { UpdateCore(); } finally { _swU.Stop(); _perfFrames++; PerfTick(); } }
+			else UpdateCore();
+		}
+
+		private void UpdateCore()
 		{
 			if (_saveAt > 0f && Time.realtimeSinceStartup >= _saveAt) { _saveAt = 0f; SavePeople(); }
 			if (_active == null) return;
@@ -1107,6 +1129,12 @@ namespace ZeroT.OrgasmSuite
 		}
 
 		private void OnGUI()
+		{
+			if (_perfLog != null && _perfLog.Value && Event.current.type == EventType.Repaint) { _swG.Start(); try { OnGuiCore(); } finally { _swG.Stop(); _perfGui++; } }
+			else OnGuiCore();
+		}
+
+		private void OnGuiCore()
 		{
 			if (_showWindow == null || !_showWindow.Value) return;
 			// the window uses explicit rectangles only (no IMGUI layout), so the Layout pass and key / move events have nothing to draw or answer

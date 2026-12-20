@@ -1,13 +1,13 @@
 # Orgasm Suite family - versions
 
-Family release **osuite-1.5.0** (git tag `osuite-1.5.0`; earlier: `osuite-1.4.0`, `osuite-1.3.0`). Each plugin carries its own version in its `[BepInPlugin]` attribute (shown in
-`BepInEx/LogOutput.log` at start-up; the suite also logs `Orgasm Suite 1.5.0 (scripts: ...)`).
+Family release **osuite-1.6.0** (git tag `osuite-1.6.0`; earlier: `osuite-1.5.0`, `osuite-1.4.0`, `osuite-1.3.0`). Each plugin carries its own version in its `[BepInPlugin]` attribute (shown in
+`BepInEx/LogOutput.log` at start-up; the suite also logs `Orgasm Suite 1.6.0 (scripts: ...)`).
 
 ## Plugins (BepInEx DLLs)
 
 | Plugin | GUID | Version | Role |
 |---|---|---|---|
-| Orgasm Suite (`ZeroT.OrgasmSuite.dll`) | `com.zerot.orgasmsuite` | **1.5.0** | host: attaches the embedded scripts below to every Person, window, per-Person switches, Random look hook |
+| Orgasm Suite (`ZeroT.OrgasmSuite.dll`) | `com.zerot.orgasmsuite` | **1.6.0** | host: attaches the embedded scripts below to every Person, window, per-Person switches, Random look hook |
 | VPB Random Look (`VpbRandomLook.dll`) | `com.zerot.vpbrandomlook` | **1.1.0** | one-button random look; its `RandomLookFor(uid)` is what the suite presses on orgasm |
 | FluidBridge Helper (`ZeroT.FluidBridgeHelper.1.1.0.dll`) | `zerot.fluidbridge.helper` | **1.1.0** | headless helper for the standalone FluidBridge v27 script (window skin / Active follow) |
 | BodyLanguage Helper (`ZeroT.BodyLanguageHelper.dll`) | `com.zerot.bodylanguage.helper` | **1.0.0** | headless BodyLanguage Lite / ArousalHUD speed patches |
@@ -25,6 +25,8 @@ Family release **osuite-1.5.0** (git tag `osuite-1.5.0`; earlier: `osuite-1.4.0`
 | ZajeShuffle | `ZeroT.ZajeShuffle.6` | one instance on CoreControl |
 
 ## Orgasm Suite changelog
+
+- **1.6.0** (2026-12-20): `Suite.PerfLog` (off by default) logs the suite's own Update / OnGUI cost in ms every 10 s, to find what really costs FPS.
 
 - **1.5.0** (2026-12-20): GPU/FPS pass 2 - SexyFluids screen-space fluid renders at half resolution (Main Resolution Divider 2, was 1: a quarter of the pixels in blur + compose) with 2 filter passes (was 3). Scenes/presets that saved their own values keep them; the sliders in SexyFluids' renderer settings still go back to full quality.
 
