@@ -686,6 +686,56 @@ namespace ZeroT.QvaroAppearanceBridge
 			return n + " morph value(s) zeroed";
 		}
 
+		// ---- mesh guard: whenever the Person's morph objects were replaced (a package registered / re-read while clothing was being put on), the mesh still carries
+		// the old objects' deltas and the new ones add them again - the "blob". VaM's own caller rebuilds the mesh afterwards; a refresh made from here (or from VPB)
+		// must do the same. The morph objects' identities are fingerprinted before and after; if they changed, wait for the character's thread and rebuild the mesh.
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static int MorphPrint(Atom atom)
+		{
+			DAZCharacterSelector sel = atom.GetStorableByID("geometry") as DAZCharacterSelector;
+			if (sel == null) return 0;
+			int h = 17;
+			foreach (string uiName in new string[] { "morphsControlUI", "morphsControlUIAlt" })
+			{
+				object ui = Member(sel, uiName);
+				if (ui == null) continue;
+				System.Reflection.MethodInfo gm = ui.GetType().GetMethod("GetMorphs", AnyMember, null, Type.EmptyTypes, null);
+				System.Collections.IEnumerable list = gm == null ? null : gm.Invoke(ui, null) as System.Collections.IEnumerable;
+				if (list == null) continue;
+				foreach (object m in list) if (m != null) h = unchecked(h * 31 + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(m));
+			}
+			return h;
+		}
+
+		private static int SafePrint(Atom atom) { try { return MorphPrint(atom); } catch { return 0; } }
+
+		[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+		private static string MeshGuardCore(Atom atom, int before)
+		{
+			if (before == 0) return "";
+			int after = MorphPrint(atom);
+			if (after == before) return "";
+			DAZCharacterSelector sel = atom.GetStorableByID("geometry") as DAZCharacterSelector;
+			object run = sel == null ? null : RunOf(sel);
+			WaitRun(run);
+			if (run == null) return "morph objects were replaced (no character run to rebuild the mesh with)";
+			System.Reflection.FieldInfo sk = run.GetType().GetField("skinForThread", AnyMember);
+			System.Reflection.MethodInfo smooth = run.GetType().GetMethod("SmoothResetMorphs", AnyMember, null, Type.EmptyTypes, null);
+			if (smooth != null && (sk == null || sk.GetValue(run) != null)) { smooth.Invoke(run, null); return "morph objects were replaced: mesh rebuilt"; }
+			return "morph objects were replaced (could not rebuild the mesh)";
+		}
+
+		private string MeshGuard(Atom atom, int before, string where)
+		{
+			try
+			{
+				string r = MeshGuardCore(atom, before);
+				if (r.Length > 0) Logger.LogInfo("Qvaro Appearance Bridge: " + atom.uid + " (" + where + "): " + r);
+				return r;
+			}
+			catch (Exception e) { return "mesh guard unavailable(" + (e.InnerException ?? e).GetType().Name + ")"; }
+		}
+
 		private static string ClearLook(Atom atom) { try { return ClearLookMorphs(atom); } catch (Exception e) { return "unavailable(" + (e.InnerException ?? e).GetType().Name + ": " + (e.InnerException ?? e).Message + ")"; } }
 
 		private static readonly System.Text.RegularExpressions.Regex GeomMorphsRx = new System.Text.RegularExpressions.Regex("\"id\"\\s*:\\s*\"geometry\"", System.Text.RegularExpressions.RegexOptions.Compiled);
@@ -786,6 +836,7 @@ namespace ZeroT.QvaroAppearanceBridge
 		private IEnumerator RefreshCatalogs(Atom atom, bool newPackages)
 		{
 			string note = "";
+			int fp0 = SafePrint(atom);
 			try
 			{
 				bool vpb = VpbCall("FlushPendingRegistrationsNow", new Type[] { typeof(int) }, new object[] { 4096 }) != null;
@@ -811,6 +862,8 @@ namespace ZeroT.QvaroAppearanceBridge
 			}
 			catch { }
 			for (int f = 0; f < 30; f++) yield return null;
+			string guard = MeshGuard(atom, fp0, "catalog rebuild");
+			if (guard.Length > 0) note += guard + " ";
 			refreshSummary = note.Trim();
 			if (refreshSummary.Length > 0) Logger.LogInfo("Qvaro Appearance Bridge: catalogs rebuilt for " + atom.uid + ": " + refreshSummary);
 		}
@@ -1299,6 +1352,7 @@ namespace ZeroT.QvaroAppearanceBridge
 					if (!FileManagerSecure.FileExists(one, false)) clothFail = "VaM cannot see it (is the package enabled?)";
 					else
 					{
+						int fpCloth = SafePrint(atom);
 						IEnumerator cw = ApplyClothing(atom, one, list[k][1], req["packages"]);
 						while (true)
 					{
@@ -1307,6 +1361,7 @@ namespace ZeroT.QvaroAppearanceBridge
 						if (!more) break;
 						yield return cw.Current;
 					}
+						MeshGuard(atom, fpCloth, "clothing");
 					}
 					if (clothFail != null) bad.Add(shortName + ": " + clothFail); else { worn++; okNotes.Add(clothSummary); }
 				}
