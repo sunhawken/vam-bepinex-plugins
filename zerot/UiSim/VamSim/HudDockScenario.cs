@@ -322,6 +322,31 @@ public static class HudDockScenario
 			m("StepPlugins").Invoke(dock, null);
 		}
 
+		// the VPB gallery is closed once after a scene load - and only then
+		{
+			var gal = typeof(GameObject).Assembly.GetType("VPB.Gallery") ?? AppDomain.CurrentDomain.GetAssemblies().Select(x => x.GetType("VPB.Gallery", false)).First(x => x != null);
+			var closedF = gal.GetField("Closed");
+			Func<int> closed = () => (int)closedF.GetValue(null);
+			closedF.SetValue(null, 0);
+			h.Step(5f);
+			h.Check(closed() == 0, "VPB is not closed at any time other than after a scene load");
+			h.Sc.BeginLoad();
+			h.Step(1f);
+			h.Check(closed() == 0, "...nor while a scene is loading");
+			h.Sc.EndLoad();
+			h.Step(1f);
+			h.Check(closed() == 0, "...nor the instant it has finished (the settle delay comes first)");
+			h.Step(4f);
+			h.Check(closed() == 1, "VPB Close All runs once after the scene load has finished");
+			h.Step(10f);
+			h.Check(closed() == 1, "...and not again");
+			var cv = (ConfigEntry<bool>)dock.Config.Find("Window", "CloseVpbAfterSceneLoad");
+			cv.Value = false;
+			h.Sc.BeginLoad(); h.Step(0.5f); h.Sc.EndLoad(); h.Step(6f);
+			h.Check(closed() == 1, "CloseVpbAfterSceneLoad off: the next scene load leaves VPB alone");
+			cv.Value = true;
+		}
+
 		// hotkey: None must not throw; the default is F7
 		put(cfg("_hotkey"), KeyCode.None);
 		h.Step(0.2f);

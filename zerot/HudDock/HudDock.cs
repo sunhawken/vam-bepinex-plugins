@@ -313,7 +313,8 @@ namespace ZeroT.HudDock
 		private ConfigEntry<KeyCode> _hotkey;
 		private ConfigEntry<int> _tab;
 		private ConfigEntry<bool> _sortCost, _sortCalls;
-		private ConfigEntry<float> _capU, _capL;
+		private ConfigEntry<float> _capU, _capL, _vpbDelay;
+		private ConfigEntry<bool> _closeVpb;
 		private ConfigEntry<string> _noCap;
 		private ConfigEntry<string> _pluginsOff;
 
@@ -349,6 +350,8 @@ namespace ZeroT.HudDock
 			_capU = Config.Bind("Window", "PluginsUpdateHz", 120f, "Every plugin (also those with a HUDS row): its Update runs at most this many times per second (0 = no cap). A frame with a key / mouse press is never skipped; FixedUpdate and OnGUI are never capped.");
 			_capL = Config.Bind("Window", "PluginsLateUpdateHz", 120f, "Every plugin (also those with a HUDS row): its LateUpdate runs at most this many times per second (0 = no cap).");
 			_noCap = Config.Bind("Window", "PluginsNotCapped", "", "Plugin GUIDs (';' separated) the caps leave alone, for a plugin that moves by a fixed step per frame or reads input in Update and misbehaves when capped.");
+			_closeVpb = Config.Bind("Window", "CloseVpbAfterSceneLoad", true, "Close the VPB gallery windows (VPB's Close All) once after each scene load - and only then.");
+			_vpbDelay = Config.Bind("Window", "CloseVpbDelaySeconds", 3f, "Seconds after the scene load has finished before VPB is closed (VaM keeps restoring the scene for a moment).");
 			_pluginsOff = Config.Bind("State", "PluginsOff", "", "GUIDs of plugins switched off in the Plugins tab, ';' separated; switched off again when they load.");
 			_state = Config.Bind("State", "Saved", "", "What was showing when Hide all was pressed.");
 			_hiddenCfg = Config.Bind("State", "Hidden", false, "Hide all is active.");
@@ -366,6 +369,7 @@ namespace ZeroT.HudDock
 		private void Update()
 		{
 			if (_lockScene != null) SceneLock.Enabled = _lockScene.Value;
+			CloseVpbAfterLoad();
 			if (_hotkey != null && _hotkey.Value != KeyCode.None && Input.GetKeyDown(_hotkey.Value)) { _showWindow.Value = !_showWindow.Value; Config.Save(); }
 			if (Time.frameCount % 30 == 0) for (int i = 0; i < _targets.Count; i++) { Resolve(_targets[i]); Restore(_targets[i]); }
 			StepPlugins();
@@ -943,6 +947,30 @@ namespace ZeroT.HudDock
 			if (fi != null) return fi.GetValue(null);
 			PropertyInfo pi = ty.GetProperty("singleton", f);
 			return pi != null ? pi.GetValue(null, null) : null;
+		}
+
+		// once per scene load: when VaM stops loading, wait a few seconds, then VPB's Close All (retried for up to 20 s if VPB is not up yet; never at any other time)
+		private bool _sawLoading;
+		private float _vpbCloseAt, _vpbGiveUpAt;
+		private void CloseVpbAfterLoad()
+		{
+			if (_closeVpb == null || !_closeVpb.Value) { _vpbCloseAt = 0f; return; }
+			SuperController sc = SuperController.singleton;
+			if (sc == null) return;
+			float now = Time.realtimeSinceStartup;
+			if (sc.isLoading) { _sawLoading = true; _vpbCloseAt = 0f; return; }
+			if (_sawLoading)
+			{
+				_sawLoading = false;
+				_vpbCloseAt = now + Mathf.Max(0f, _vpbDelay.Value);
+				_vpbGiveUpAt = _vpbCloseAt + 20f;
+			}
+			if (_vpbCloseAt <= 0f || now < _vpbCloseAt) return;
+			if (now > _vpbGiveUpAt) { _vpbCloseAt = 0f; return; }
+			if (!VpbUp()) { _vpbCloseAt = now + 1f; return; }
+			_vpbCloseAt = 0f;
+			Logger.LogInfo("HUD Dock: scene loaded, closing the VPB gallery");
+			VpbCall("VPB.Gallery", "CloseAll", "Close All (after scene load)");
 		}
 
 		private double _nextVpbProbe;
