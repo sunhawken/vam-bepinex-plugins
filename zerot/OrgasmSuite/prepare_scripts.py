@@ -782,6 +782,138 @@ def patch_perf_ssf_setup(t):
     return t
 
 
+def patch_wardrobe(t):
+    """Orgasm wardrobe + wet clothes: no bursts of clothing changes (each one rebuilds meshes + cloth sim = a hitch), no per-item reflection
+    sweeps, and the wet-clothes restore no longer strips the wardrobe's own items or touches the ~570 items that did not change."""
+    t = t.replace('\r\n', '\n')
+    # 1) wet clothes restore: only items that really differ, never the wardrobe's own
+    t = patch(t, '                foreach (KeyValuePair<string, bool> kv in wetClothesPreviousState)\n                    dcs.SetActiveClothingItem(kv.Key, kv.Value);\n',
+              '                foreach (KeyValuePair<string, bool> kv in wetClothesPreviousState)\n'
+              '                {\n'
+              '                    if (_owItems.Contains(kv.Key) || _owToRemove.Contains(kv.Key)) continue;   // the wardrobe owns those\n'
+              '                    DAZClothingItem _ci = dcs.GetClothingItem(kv.Key);\n'
+              '                    if (_ci != null && _ci.active == kv.Value) continue;                       // unchanged: no rebuild\n'
+              '                    dcs.SetActiveClothingItem(kv.Key, kv.Value);\n'
+              '                }\n', what='wet restore')
+    # 2) fields
+    t = patch(t, '    float _owNextFadeTick = -1f;\n',
+              '    float _owNextFadeTick = -1f;\n'
+              '    readonly List<string> _owToActivate = new List<string>();   // chosen, not switched on yet (one change per 0.35 s)\n'
+              '    readonly List<string> _owToRemove = new List<string>();     // faded out, not switched off yet\n'
+              '    readonly Dictionary<string, Renderer[]> _owRend = new Dictionary<string, Renderer[]>();\n'
+              '    float _owNextStep, _owAlphaNow;\n', what='fields')
+    # 3) pool excludes items on their way out; adding is queued
+    t = patch(t, '                if (_owItems.Contains(it.uid)) continue;\n                pool.Add(it.uid);',
+              '                if (_owItems.Contains(it.uid) || _owToRemove.Contains(it.uid)) continue;\n                pool.Add(it.uid);', what='pool')
+    t = patch(t, '                dcs.SetActiveClothingItem(uid, true);\n                _owItems.Add(uid);\n',
+              '                _owItems.Add(uid);\n                _owToActivate.Add(uid);\n', what='queued add')
+    t = patch(t, '            for (int i = 0; i < _owItems.Count; i++) SetItemAlpha(dcs, _owItems[i], 0f);\n            _owFadeStartAt = Time.realtimeSinceStartup + (owHoldJSON',
+              '            _owFadeStartAt = Time.realtimeSinceStartup + (owHoldJSON', what='no alpha snap')
+    # 4) update / clear / alpha replaced as a block
+    a = t.index('    void UpdateOrgasmWardrobe()\n')
+    b = t.index('    // ===== end Orgasm Wardrobe =====')
+    block = '''    void UpdateOrgasmWardrobe()
+    {
+        if (_owItems.Count == 0 && _owToRemove.Count == 0) return;
+        if (owEnabledJSON != null && !owEnabledJSON.val) { ClearOrgasmWardrobe(); return; }
+        float now = Time.realtimeSinceStartup;
+        // at most ONE clothing switch every 0.35 s: every (de)activation rebuilds meshes and the cloth sim, a burst of them is the hitch
+        if ((_owToActivate.Count > 0 || _owToRemove.Count > 0) && now >= _owNextStep)
+        {
+            _owNextStep = now + 0.35f;
+            try
+            {
+                DAZCharacterSelector d0 = GetGeometry();
+                if (d0 == null) { _owToActivate.Clear(); _owToRemove.Clear(); }
+                else if (_owToActivate.Count > 0)
+                {
+                    string u = _owToActivate[0]; _owToActivate.RemoveAt(0);
+                    if (_owItems.Contains(u)) { d0.SetActiveClothingItem(u, true); _owRend.Remove(u); }
+                }
+                else
+                {
+                    string u = _owToRemove[0]; _owToRemove.RemoveAt(0);
+                    SetItemAlpha(d0, u, 0f);                 // opaque again so a future re-wear is not invisible
+                    d0.SetActiveClothingItem(u, false); _owRend.Remove(u);
+                }
+            }
+            catch { }
+        }
+        if (_owItems.Count == 0) return;
+        if (now < _owNextFadeTick) return;                          // alpha work at ~10 Hz
+        _owNextFadeTick = now + 0.1f;
+        float target = 0f;
+        bool fading = _owFadeStartAt >= 0f && now >= _owFadeStartAt;
+        float t = 0f;
+        if (fading) { float fadeDur = Mathf.Max(0.5f, owFadeJSON == null ? 20f : owFadeJSON.val); t = Mathf.Clamp01((now - _owFadeStartAt) / fadeDur); target = -t; }
+        // a new orgasm while fading eases back to opaque (no snap); fading itself follows the timer exactly
+        float next = fading ? target : Mathf.MoveTowards(_owAlphaNow, 0f, 0.4f);
+        try
+        {
+            DAZCharacterSelector dcs = GetGeometry();
+            if (dcs == null) { _owItems.Clear(); _owToActivate.Clear(); _owFadeStartAt = -1f; _owAlphaNow = 0f; return; }
+            if (Mathf.Abs(next - _owAlphaNow) > 0.003f)
+            {
+                _owAlphaNow = next;
+                for (int i = 0; i < _owItems.Count; i++) SetItemAlpha(dcs, _owItems[i], next);   // alpha -1 = invisible in the clothing shader
+            }
+            if (fading && t >= 1f)
+            {
+                for (int i = 0; i < _owItems.Count; i++) if (!_owToActivate.Contains(_owItems[i])) _owToRemove.Add(_owItems[i]);   // switched off one by one above
+                _owItems.Clear(); _owToActivate.Clear();
+                _owFadeStartAt = -1f; _owAlphaNow = 0f;
+                lastWetClothesEvent = "Orgasm wardrobe: faded out";
+            }
+        }
+        catch { }
+    }
+
+    void ClearOrgasmWardrobe()
+    {
+        try
+        {
+            DAZCharacterSelector dcs = GetGeometry();
+            if (dcs != null)
+            {
+                for (int i = 0; i < _owItems.Count; i++) { SetItemAlpha(dcs, _owItems[i], 0f); dcs.SetActiveClothingItem(_owItems[i], false); }
+                for (int i = 0; i < _owToRemove.Count; i++) { SetItemAlpha(dcs, _owToRemove[i], 0f); dcs.SetActiveClothingItem(_owToRemove[i], false); }
+            }
+        }
+        catch { }
+        _owItems.Clear(); _owToActivate.Clear(); _owToRemove.Clear(); _owRend.Clear();
+        _owFadeStartAt = -1f; _owAlphaNow = 0f;
+    }
+
+    void SetItemAlpha(DAZCharacterSelector dcs, string uid, float alphaAdjust)
+    {
+        try
+        {
+            Renderer[] rs;
+            if (!_owRend.TryGetValue(uid, out rs) || rs == null || rs.Length == 0)
+            {
+                DAZClothingItem it = dcs.GetClothingItem(uid);
+                if (it == null) return;
+                rs = it.GetComponentsInChildren<Renderer>(true);   // cached: this used to run for every item 10x a second
+                if (rs == null || rs.Length == 0) return;
+                _owRend[uid] = rs;
+            }
+            if (_owMpb == null) _owMpb = new MaterialPropertyBlock();
+            for (int i = 0; i < rs.Length; i++)
+            {
+                Renderer r = rs[i];
+                if (r == null) { _owRend.Remove(uid); return; }
+                r.GetPropertyBlock(_owMpb);
+                _owMpb.SetFloat("_AlphaAdjust", alphaAdjust);
+                r.SetPropertyBlock(_owMpb);
+            }
+        }
+        catch { }
+    }
+'''
+    t = t[:a] + block + t[b:]
+    return t
+
+
 def varint(n):
     enc = bytearray()
     while True:
@@ -824,7 +956,7 @@ def build():
     bl_sources['OrgasmSuiteFilter.cs'] = FILTER_CS
     add_dll('BodyLanguage', 'ZeroT.OrgasmSuite.BodyLanguage', bl_sources)
     # FluidBridge (patched)
-    add_dll('FluidBridge', 'ZeroT.OrgasmSuite.FluidBridge', collect_sources('fluidbridge', 'Custom/Scripts/ZeroT/FluidBridge/', 'FluidBridge.cslist', {'FluidBridge.cs': lambda s: patch_perf_fluidbridge(patch_fluidbridge(s))}))
+    add_dll('FluidBridge', 'ZeroT.OrgasmSuite.FluidBridge', collect_sources('fluidbridge', 'Custom/Scripts/ZeroT/FluidBridge/', 'FluidBridge.cslist', {'FluidBridge.cs': lambda s: patch_wardrobe(patch_perf_fluidbridge(patch_fluidbridge(s)))}))
     # AutoTremble (patched), plus the user's default preset when it is missing
     z = zopen('autotremble')
     add_dll('AutoTremble', 'ZeroT.OrgasmSuite.AutoTremble',
